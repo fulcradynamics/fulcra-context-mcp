@@ -112,6 +112,7 @@ async def test_event_loop_stays_responsive_while_device_code_is_fetched(login):
     finally:
         task.cancel()
         release.set()
+        wait_for(lambda: credentials._login_thread is None)
 
 
 def test_pending_login_reports_url_and_code_and_is_reused(login):
