@@ -16,6 +16,7 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
   every contact channel is. The full catalog (about 120 KB on a dev account) can
   exceed a host's tool-result limit (Hermes caps plugin MCP results at about
   64 KB), so contacts failed to load.
+- Contacts UI v86 invitation text also mentions the Fulcra plugin for Hermes.
 
 ## 1.19.19 release notes
 
