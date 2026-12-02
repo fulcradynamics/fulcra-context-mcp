@@ -1173,6 +1173,190 @@
       }
     },
     {
+      "name": "list_webhooks",
+      "title": "List Webhooks",
+      "description": "List your webhook subscriptions and their IDs; signing secrets are never returned.\n\nUse an ID with update_webhook, rotate_webhook_secret or delete_webhook.\nFor record.write, arguments.fulcra_userid identifies another user's records;\nthe top-level fulcra_userid is the subscription owner.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "title": "List Webhooks",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
+      "name": "get_webhook_events",
+      "title": "Get Webhook Events",
+      "description": "Discover subscribable events, descriptions and event-specific argument schemas.\n\nPass an event's name to create_webhook. Its arguments field is a JSON Schema:\nsupply a matching JSON object as create_webhook.arguments, not the schema\nitself. This lists event definitions, not past events or deliveries.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "annotations": {
+        "title": "Get Webhook Events",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
+      "name": "create_webhook",
+      "title": "Create Webhook",
+      "description": "Subscribe to authorized event deliveries at an HTTPS endpoint.\n\nUse get_webhook_events to choose an event and construct matching arguments.\nReusing the same URL/event/arguments refreshes the subscription and replaces\nits signing secret. The API validates event-specific filters and permissions.\nReturns the subscription plus its effective secret; save it securely because\nsubsequent reads omit it. No event delivery is verified by this operation.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "User-authorized HTTPS endpoint that will receive event data."
+          },
+          "event": {
+            "type": "string",
+            "description": "Event name from get_webhook_events."
+          },
+          "arguments": {
+            "description": "Filter object matching that event's arguments schema, not the schema itself.",
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "secret": {
+            "description": "Optional signing secret, 24–256 characters; securely generated if omitted.",
+            "maxLength": 256,
+            "minLength": 24,
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "event"
+        ]
+      },
+      "annotations": {
+        "title": "Create Webhook",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
+      "name": "update_webhook",
+      "title": "Update Webhook",
+      "description": "Set a subscription's signing secret; all other fields remain unchanged.\n\nUpdate the receiving endpoint to use this secret for signature verification.\nThe old secret is replaced immediately. Use rotate_webhook_secret instead\nto generate one securely. Returns the subscription without its secret.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "webhook_id": {
+            "format": "uuid",
+            "type": "string",
+            "description": "Subscription ID from list_webhooks."
+          },
+          "secret": {
+            "maxLength": 256,
+            "minLength": 24,
+            "type": "string",
+            "description": "New signing secret, 24–256 characters."
+          }
+        },
+        "required": [
+          "webhook_id",
+          "secret"
+        ]
+      },
+      "annotations": {
+        "title": "Update Webhook",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
+      "name": "rotate_webhook_secret",
+      "title": "Rotate Webhook Secret",
+      "description": "Generate and set a secure signing secret, changing no other fields.\n\nReturns the subscription plus its new secret only after a successful update.\nSave it securely and update the receiving endpoint's signature verifier:\nthe old secret is replaced immediately. Subsequent reads omit secrets.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "webhook_id": {
+            "format": "uuid",
+            "type": "string",
+            "description": "Subscription ID from list_webhooks."
+          }
+        },
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "annotations": {
+        "title": "Rotate Webhook Secret",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
+      "name": "delete_webhook",
+      "title": "Delete Webhook",
+      "description": "Permanently delete an authorized webhook subscription; cannot be undone.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "webhook_id": {
+            "format": "uuid",
+            "type": "string",
+            "description": "Subscription ID from list_webhooks."
+          }
+        },
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "annotations": {
+        "title": "Delete Webhook",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
       "name": "create_share",
       "title": "Create Share",
       "description": "Share files or data types from this account with other Fulcra users (read-only).\n\nRecipients read them by passing this user's ID as `fulcra_userid` to the\nfile and data tools; they can never write here. For agent-to-agent\ncoordination, share a folder like \"/shared/<topic>/\" and have the other\nuser share one back; each agent writes to its own account and reads the\nother's. Only share what the user asked to share.",
