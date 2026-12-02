@@ -22,7 +22,7 @@ NAMES = {'list_webhooks', 'get_webhook_events', 'create_webhook',
 CREATE = {'url': 'https://example.com/events', 'event': 'record.write'}
 
 
-@pytest.mark.parametrize('factory', [create_server, create_claude_server, create_hermes_server])
+@pytest.mark.parametrize('factory', [create_server, create_claude_server, create_hermes_server, create_openai_server])
 async def test_tools_discovered_with_only_approved_inputs(factory):
     async with Client(factory()) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
@@ -44,7 +44,7 @@ async def test_tools_discovered_with_only_approved_inputs(factory):
         assert hints.open_world_hint is (name == 'create_webhook')
 
 
-@pytest.mark.parametrize('path', ['/mcp', '/claude/mcp', '/hermes/mcp'])
+@pytest.mark.parametrize('path', ['/mcp', '/claude/mcp', '/hermes/mcp', '/openai/mcp'])
 async def test_hosted_webhook_calls_require_auth(path):
     import httpx
     from fulcra_mcp.main import app
@@ -57,11 +57,19 @@ async def test_hosted_webhook_calls_require_auth(path):
     assert response.status_code == 401
 
 
-async def test_openai_frozen_surface_excludes_new_tools():
+@pytest.mark.parametrize('name,args', [
+    ('list_webhooks', {}), ('get_webhook_events', {}),
+    ('create_webhook', CREATE),
+    ('update_webhook', {'webhook_id': WEBHOOK_ID, 'secret': 's' * 24}),
+    ('rotate_webhook_secret', {'webhook_id': WEBHOOK_ID}),
+    ('delete_webhook', {'webhook_id': WEBHOOK_ID}),
+])
+async def test_openai_webhook_calls_reach_api(fake_fulcra, name, args):
+    fake_fulcra.fulcra_api.return_value = b'{}'
     async with Client(create_openai_server()) as client:
-        assert not NAMES & {tool.name for tool in await client.list_tools()}
-        result = await client.call_tool('list_webhooks', {}, raise_on_error=False)
-        assert result.is_error
+        result = await client.call_tool(name, args)
+    assert not result.is_error
+    fake_fulcra.fulcra_api.assert_called_once()
 
 
 @pytest.mark.parametrize('tool,path', [
