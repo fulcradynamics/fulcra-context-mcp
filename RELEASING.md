@@ -7,9 +7,9 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 ## 1.20.0 release notes
 
 - Add webhook event discovery, listing, creation, explicit secret updates,
-  secret rotation and deletion on standard, Claude and Hermes endpoints.
+  secret rotation and deletion on standard, OpenAI, Claude and Hermes endpoints.
   Creation and rotation return the effective signing secret after success.
-  No expiry or delivery-format inputs, UI changes, or OpenAI contract changes.
+  No expiry or delivery-format inputs or UI changes.
 
 ## 1.19.20 release notes
 
