@@ -5,7 +5,7 @@
 
 This is an MCP server that provides tools and resources to call the Fulcra API using [`fulcra-api`](https://github.com/fulcradynamics/fulcra-api-python).
 
-There is a public instance of this server running at `https://mcp.fulcradynamics.com/mcp`. The OpenAI plugin connects to `https://mcp.fulcradynamics.com/openai/mcp`, which serves the same tools except `get_location`, `get_sleep`, `get_workouts` and `get_time_series`. Claude's connector and plugin connect to `https://mcp.fulcradynamics.com/claude/mcp`: the `/mcp` tools without those four, with the contact panels always offered. The Hermes plugin connects to `https://mcp.fulcradynamics.com/hermes/mcp`, currently the same as `/mcp`.  See [https://docs.fulcradynamics.com/](https://docs.fulcradynamics.com/) to get started quickly.  This repo is primarily for users who need to run the server locally, want to see under the hood, or want to help contribute.
+There is a public instance of this server running at `https://mcp.fulcradynamics.com/mcp`. The OpenAI plugin connects to `https://mcp.fulcradynamics.com/openai/mcp`, which excludes webhook management and `get_location`, `get_sleep`, `get_workouts` and `get_time_series`. Claude's connector and plugin connect to `https://mcp.fulcradynamics.com/claude/mcp`: the `/mcp` tools without those four data tools, with the contact panels always offered. The Hermes plugin connects to `https://mcp.fulcradynamics.com/hermes/mcp`, currently the same as `/mcp`. See [https://docs.fulcradynamics.com/](https://docs.fulcradynamics.com/) to get started quickly. This repo is primarily for users who need to run the server locally, want to see under the hood, or want to help contribute.
 
 When run on its own (or when `FULCRA_ENVIRONMENT` is set to `stdio`), it acts as a local MCP server using the stdio transport.  Otherwise, it acts as a remote server using the Streamable HTTP transport.  It handles the OAuth2 callback, but doesn't leak the exchanged tokens to MCP clients.  Instead, it maintains a mapping table and runs its own OAuth2 service between MCP clients.
 
@@ -57,6 +57,24 @@ metadata tools include:
   `/openai/mcp` keeps its existing plugin contract and invitation UI.
 
 App-only implementation tools are not part of the public model-facing reference.
+
+### Webhook management
+
+On the standard, Claude and Hermes endpoints (and local stdio), use
+`get_webhook_events` to discover event names and their argument JSON Schemas,
+then `create_webhook` with `url`, `event`, optional `arguments` and `secret`.
+Supply a matching filter object, not the schema itself. The API validates filters and access to
+another user's shared records. Only subscribe to delivery URLs the user authorizes.
+
+`list_webhooks` returns subscriptions and IDs, but never their signing secrets.
+Use an ID as `webhook_id` with `update_webhook` (requires `secret`),
+`rotate_webhook_secret` or `delete_webhook`.
+Creation securely generates a secret when omitted; rotation always generates
+one. Both return the effective secret after success: save it securely and update
+the receiver's signature verifier. The previous secret is replaced immediately.
+Creating the same URL/event/arguments refreshes the existing subscription and
+replaces its secret too. Updates and rotation change only the secret; deletion
+is permanent. Expiry and delivery-format controls are not exposed.
 
 ### Debugging / Developer Tools
 
