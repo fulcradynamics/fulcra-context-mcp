@@ -392,6 +392,7 @@ class FulcraOAuthProvider(OAuthProvider):
         auth_url = fulcra.get_authorization_code_url(
             redirect_uri=callback_url,
             state=state,
+            auth_flow="signup",
         )
         return auth_url
 

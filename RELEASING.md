@@ -4,6 +4,11 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.19.21 release notes
+
+- Hosted sign-in opens Auth0's sign-up screen, which links to sign-in for
+  existing accounts. Local stdio sign-in (device flow) is unchanged.
+
 ## 1.19.20 release notes
 
 - Contacts UI v86: with no sender name chosen and no single earlier one in the

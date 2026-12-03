@@ -158,6 +158,7 @@ async def test_login_redirects_to_and_exchanges_with_the_request_host(monkeypatc
     assert authorize.status_code == 302, authorize.text
     fake.get_authorization_code_url.assert_called_once()
     assert fake.get_authorization_code_url.call_args.kwargs["redirect_uri"] == f"{PUBLIC}/callback"
+    assert fake.get_authorization_code_url.call_args.kwargs["auth_flow"] == "signup"
 
     # The exchange must repeat the URL sent at /authorize, whatever this request says.
     async with client_for("https://other.example") as client:
