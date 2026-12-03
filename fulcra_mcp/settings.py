@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     fulcra_oidc_domain: str | None = None
     fulcra_api: str | None = None
     log_format: Literal["console", "json"] = "console"
+    # Project for Cloud Logging trace correlation (see trace_context.py). With
+    # json logs and no value set, it is read from the metadata server.
+    google_cloud_project: str | None = None
     # Process-wide bound on every outbound HTTP request (the fulcra-api client
     # uses urllib, which honors socket.setdefaulttimeout).
     http_timeout_seconds: float = 30.0

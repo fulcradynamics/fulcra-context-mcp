@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import json
 import secrets
@@ -6,6 +7,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import anyio.to_thread
 import structlog
 from fastapi import HTTPException
 from fastmcp.server.auth.auth import OAuthProvider
@@ -134,6 +136,8 @@ class FulcraOAuthProvider(OAuthProvider):
         self.refresh_grant: dict[str, str] = {}
         self._grant_locks: dict[str, threading.RLock] = {}
         self._grant_locks_guard = threading.Lock()
+        self._refresh_locks: dict[str, threading.Lock] = {}
+        self._refresh_locks_guard = threading.Lock()
 
     # ------------------------------------------------------------------ paths
 
@@ -168,17 +172,18 @@ class FulcraOAuthProvider(OAuthProvider):
 
     def save_grant(self, grant_id: str) -> bool:
         """Persist the in-memory credentials for ``grant_id``. Returns success."""
-        creds = self.grant_credentials.get(grant_id)
-        path = self._grant_path(grant_id)
-        if creds is None or path is None:
-            return False
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(creds.to_json())
-            return True
-        except Exception as exc:
-            logger.error("failed to persist grant", grant_id=grant_id, exc_info=exc)
-            return False
+        with self.grant_lock(grant_id):
+            creds = self.grant_credentials.get(grant_id)
+            path = self._grant_path(grant_id)
+            if creds is None or path is None:
+                return False
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(creds.to_json())
+                return True
+            except Exception as exc:
+                logger.error("failed to persist grant", grant_id=grant_id, exc_info=exc)
+                return False
 
     def _load_grant(self, grant_id: str) -> FulcraCredentials | None:
         """Return the single credentials object for ``grant_id``, reading it from
@@ -186,18 +191,22 @@ class FulcraOAuthProvider(OAuthProvider):
         creds = self.grant_credentials.get(grant_id)
         if creds is not None:
             return creds
-        path = self._grant_path(grant_id)
-        if path is None:
-            return None
-        try:
-            creds = FulcraCredentials.from_json(path.read_text())
-        except FileNotFoundError:
-            return None
-        except Exception as exc:
-            logger.error("failed to load grant", grant_id=grant_id, exc_info=exc)
-            return None
-        self.grant_credentials[grant_id] = creds
-        return creds
+        with self.grant_lock(grant_id):
+            creds = self.grant_credentials.get(grant_id)
+            if creds is not None:
+                return creds
+            path = self._grant_path(grant_id)
+            if path is None:
+                return None
+            try:
+                creds = FulcraCredentials.from_json(path.read_text())
+            except FileNotFoundError:
+                return None
+            except Exception as exc:
+                logger.error("failed to load grant", grant_id=grant_id, exc_info=exc)
+                return None
+            self.grant_credentials[grant_id] = creds
+            return creds
 
     def _new_grant(self, creds: FulcraCredentials) -> str:
         grant_id = secrets.token_hex(16)
@@ -212,21 +221,22 @@ class FulcraOAuthProvider(OAuthProvider):
         cached the grant. The cached object is updated *in place* because every
         MCP token issued from the login shares it. Returns the cached object.
         """
-        creds = self._load_grant(grant_id)
-        path = self._grant_path(grant_id)
-        if creds is None or path is None:
+        with self.grant_lock(grant_id):
+            creds = self._load_grant(grant_id)
+            path = self._grant_path(grant_id)
+            if creds is None or path is None:
+                return creds
+            try:
+                on_disk = FulcraCredentials.from_json(path.read_text())
+            except FileNotFoundError:
+                return creds
+            except Exception as exc:
+                logger.error("failed to reload grant", grant_id=grant_id, exc_info=exc)
+                return creds
+            if _is_newer(on_disk, creds):
+                _copy_credentials(on_disk, creds)
+                logger.info("fulcra_grant_reloaded", grant_id=grant_id)
             return creds
-        try:
-            on_disk = FulcraCredentials.from_json(path.read_text())
-        except FileNotFoundError:
-            return creds
-        except Exception as exc:
-            logger.error("failed to reload grant", grant_id=grant_id, exc_info=exc)
-            return creds
-        if _is_newer(on_disk, creds):
-            _copy_credentials(on_disk, creds)
-            logger.info("fulcra_grant_reloaded", grant_id=grant_id)
-        return creds
 
     def _adopt_legacy_credentials(
         self, creds: FulcraCredentials, client_id: str
@@ -333,8 +343,8 @@ class FulcraOAuthProvider(OAuthProvider):
         if client_filepath is None:
             return None
         try:
-            with client_filepath.open(mode="r") as c:
-                return OAuthClientInformationFull.model_validate_json(c.read())
+            raw = await anyio.to_thread.run_sync(client_filepath.read_text)
+            return OAuthClientInformationFull.model_validate_json(raw)
         except FileNotFoundError:
             return None
         except Exception as exc:
@@ -355,8 +365,9 @@ class FulcraOAuthProvider(OAuthProvider):
         if client_filepath is None:
             return
         try:
-            with client_filepath.open(mode="w") as c:
-                c.write(client_info.model_dump_json())
+            await anyio.to_thread.run_sync(
+                client_filepath.write_text, client_info.model_dump_json()
+            )
         except Exception as exc:
             logger.error("Caught exception while writing client info", exc_info=exc)
 
@@ -414,9 +425,12 @@ class FulcraOAuthProvider(OAuthProvider):
             **fulcra_api_kwargs(),
         )
         try:
-            fulcra.authorize_with_authorization_code(
-                code=code,
-                redirect_uri=state_data["callback_url"],
+            await anyio.to_thread.run_sync(
+                functools.partial(
+                    fulcra.authorize_with_authorization_code,
+                    code=code,
+                    redirect_uri=state_data["callback_url"],
+                )
             )
             self.client_credentials[client_id] = fulcra.fulcra_credentials
             logger.info(
@@ -493,7 +507,7 @@ class FulcraOAuthProvider(OAuthProvider):
     async def exchange_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode
     ) -> OAuthToken:
-        if authorization_code.code not in self.auth_codes:
+        if self.auth_codes.pop(authorization_code.code, None) is None:
             raise ValueError("Invalid authorization code")
 
         creds = self.client_credentials.pop(client.client_id, None)
@@ -502,17 +516,15 @@ class FulcraOAuthProvider(OAuthProvider):
             # second instance mid-login). Issuing a token now would create a
             # grant that can never call the Fulcra API; make the client retry.
             logger.error("login_state_missing", client_id=client.client_id)
-            del self.auth_codes[authorization_code.code]
             raise TokenError(
                 "invalid_grant",
                 "Sign-in state was lost before the token exchange; please connect again.",
             )
 
-        grant_id = self._new_grant(creds)
-        tokens = self._issue_tokens(
-            client.client_id, authorization_code.scopes, grant_id
+        grant_id = await anyio.to_thread.run_sync(self._new_grant, creds)
+        tokens = await anyio.to_thread.run_sync(
+            self._issue_tokens, client.client_id, authorization_code.scopes, grant_id
         )
-        del self.auth_codes[authorization_code.code]
 
         logger.info(
             "tokens_issued",
@@ -529,7 +541,9 @@ class FulcraOAuthProvider(OAuthProvider):
         access_token = self.tokens.get(token)
         if not access_token:
             # Rehydrate from disk (e.g. after a restart or redeploy).
-            record = self._load_token_record("access_tokens", token)
+            record = await anyio.to_thread.run_sync(
+                self._load_token_record, "access_tokens", token
+            )
             if record is None:
                 logger.warning("token_not_found", token_prefix=token[:12])
                 return None
@@ -548,16 +562,11 @@ class FulcraOAuthProvider(OAuthProvider):
             )
             self.tokens.pop(token, None)
             self.token_grant.pop(token, None)
-            self._delete_token_record("access_tokens", token)
+            await anyio.to_thread.run_sync(
+                self._delete_token_record, "access_tokens", token
+            )
             return None
 
-        logger.info(
-            "token_validated",
-            client_id=access_token.client_id,
-            scopes=access_token.scopes,
-            expires_at=access_token.expires_at,
-            token_prefix=token[:12],
-        )
         return access_token
 
     def _rotation(self, refresh_token: str) -> dict | None:
@@ -582,13 +591,19 @@ class FulcraOAuthProvider(OAuthProvider):
         self.refresh_tokens.pop(refresh_token, None)
         self.refresh_grant.pop(refresh_token, None)
         self.rotated_refresh.pop(refresh_token, None)
+        with self._refresh_locks_guard:
+            self._refresh_locks.pop(refresh_token, None)
         self._delete_token_record("refresh_tokens", refresh_token)
 
     async def load_refresh_token(
         self, client: OAuthClientInformationFull, refresh_token: str
     ) -> RefreshToken | None:
         token_obj = self.refresh_tokens.get(refresh_token)
-        rotation = None if token_obj else self._rotation(refresh_token)
+        rotation = (
+            None
+            if token_obj
+            else await anyio.to_thread.run_sync(self._rotation, refresh_token)
+        )
         if rotation is not None:
             if time.time() - rotation["rotated_at"] > REFRESH_REUSE_SECONDS:
                 logger.warning(
@@ -596,12 +611,16 @@ class FulcraOAuthProvider(OAuthProvider):
                     token_prefix=refresh_token[:12],
                     seconds_since_rotation=int(time.time() - rotation["rotated_at"]),
                 )
-                self._forget_refresh_token(refresh_token)
+                await anyio.to_thread.run_sync(
+                    self._forget_refresh_token, refresh_token
+                )
                 return None
             token_obj = RefreshToken.model_validate_json(rotation["token"])
         elif not token_obj:
             # Rehydrate from disk (e.g. after a restart or redeploy).
-            record = self._load_token_record("refresh_tokens", refresh_token)
+            record = await anyio.to_thread.run_sync(
+                self._load_token_record, "refresh_tokens", refresh_token
+            )
             if record is None:
                 logger.warning(
                     "refresh token not found", token_prefix=refresh_token[:12]
@@ -621,11 +640,40 @@ class FulcraOAuthProvider(OAuthProvider):
             return None
         if token_obj.expires_at is not None and token_obj.expires_at < time.time():
             logger.info("refresh_token_expired", client_id=client.client_id)
-            self._forget_refresh_token(refresh_token)
+            await anyio.to_thread.run_sync(self._forget_refresh_token, refresh_token)
             return None
         return token_obj
 
-    async def exchange_refresh_token(
+    def _refresh_lock(self, refresh_token: str) -> threading.Lock:
+        with self._refresh_locks_guard:
+            lock = self._refresh_locks.get(refresh_token)
+            if lock is None:
+                lock = self._refresh_locks[refresh_token] = threading.Lock()
+            return lock
+
+    def _drop_refresh_lock(self, refresh_token: str, lock: threading.Lock) -> None:
+        with self._refresh_locks_guard:
+            if self._refresh_locks.get(refresh_token) is lock:
+                del self._refresh_locks[refresh_token]
+
+    def _exchange_refresh_token_sync(
+        self,
+        client: OAuthClientInformationFull,
+        refresh_token: RefreshToken,
+        scopes: list[str],
+    ) -> OAuthToken:
+        lock = self._refresh_lock(refresh_token.token)
+        with lock:
+            tokens = self._exchange_refresh_token_locked(client, refresh_token, scopes)
+            # The token is rotated now, so any later exchange of it only replays
+            # the rotation record and needs no lock; dropping it here keeps one
+            # lock per refresh ever made from piling up. Callers already waiting
+            # hold this lock object and still run one at a time. On failure the
+            # lock stays, so a retry is still serialized.
+            self._drop_refresh_lock(refresh_token.token, lock)
+            return tokens
+
+    def _exchange_refresh_token_locked(
         self,
         client: OAuthClientInformationFull,
         refresh_token: RefreshToken,
@@ -677,7 +725,9 @@ class FulcraOAuthProvider(OAuthProvider):
             try:
                 path.write_text(json.dumps(rotation))
             except Exception as exc:
-                logger.error("failed to record refresh token rotation", exc_info=exc)
+                logger.error(
+                    "failed to record refresh token rotation", exc_info=exc
+                )
 
         logger.info(
             "tokens_refreshed",
@@ -689,6 +739,16 @@ class FulcraOAuthProvider(OAuthProvider):
         )
         return tokens
 
+    async def exchange_refresh_token(
+        self,
+        client: OAuthClientInformationFull,
+        refresh_token: RefreshToken,
+        scopes: list[str],
+    ) -> OAuthToken:
+        return await anyio.to_thread.run_sync(
+            self._exchange_refresh_token_sync, client, refresh_token, scopes
+        )
+
     async def revoke_token(
         self, token: str, token_type_hint: str | None = None
     ) -> None:
@@ -696,8 +756,10 @@ class FulcraOAuthProvider(OAuthProvider):
         same login may still reference it."""
         self.tokens.pop(token, None)
         self.token_grant.pop(token, None)
-        self._delete_token_record("access_tokens", token)
-        self._forget_refresh_token(token)
+        await anyio.to_thread.run_sync(
+            self._delete_token_record, "access_tokens", token
+        )
+        await anyio.to_thread.run_sync(self._forget_refresh_token, token)
 
 
 oauth_provider = FulcraOAuthProvider(

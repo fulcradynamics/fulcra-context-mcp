@@ -19,7 +19,6 @@ a server vary its tool list by client), so their descriptions say what to use
 instead.
 """
 
-import asyncio
 import base64
 import binascii
 import functools
@@ -38,6 +37,8 @@ try:
 except ImportError:  # Windows, where only the local stdio server runs
     fcntl = None
 
+import anyio
+import anyio.to_thread
 import structlog
 from fastmcp.apps.config import AppConfig, ResourceCSP
 from fastmcp.exceptions import ResourceError, ToolError
@@ -398,8 +399,8 @@ def _raising_http_errors(func):
     friendly = _friendly_http_errors(func)
 
     @functools.wraps(func)
-    async def wrapper(*args, **kwargs):
-        result = await friendly(*args, **kwargs)
+    def wrapper(*args, **kwargs):
+        result = friendly(*args, **kwargs)
         if isinstance(result, str):
             raise ToolError(result)
         return result
@@ -413,7 +414,7 @@ def _raising_http_errors(func):
     app=AppConfig(resource_uri=FILE_MANAGER_URI),
 )
 @_friendly_http_errors
-async def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
+def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
     """Show the user a file manager for their Fulcra files, where they can
     upload files from their computer (any type or size, such as spreadsheets)
     and download files. Use it when the user wants to upload or download files.
@@ -476,7 +477,7 @@ def _require_grant() -> str:
     description="Starts an upload from the file manager panel.",
 )
 @_raising_http_errors
-async def start_file_upload(
+def start_file_upload(
     path: str, size: int, content_type: str | None = None
 ) -> dict:
     """Start uploading a file of any type or size, in chunks, for the file
@@ -586,7 +587,7 @@ def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
     description="Sends one chunk of an upload from the file manager panel.",
 )
 @_raising_http_errors
-async def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
+def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
     """Send the next chunk of an upload begun with start_file_upload, for the
     file manager panel.
 
@@ -761,7 +762,7 @@ async def _send_link_chunk(url: str, pending: bytearray, count: int, sent: int, 
     """Send the first ``count`` bytes of ``pending``, which starts at byte
     ``sent``. Drops from ``pending`` only what storage confirms, and returns the
     new confirmed offset."""
-    committed = await asyncio.to_thread(_put_chunk, url, bytes(pending[:count]), sent, total)
+    committed = await anyio.to_thread.run_sync(_put_chunk, url, bytes(pending[:count]), sent, total)
     if committed >= total:
         pending.clear()
         return total
@@ -782,7 +783,7 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
     result without storing anything, so a retry after a lost reply is safe.
     Raises ``LinkUploadError`` with the HTTP status and a message for the sender.
     """
-    record = _load_record("upload_links", token)
+    record = await anyio.to_thread.run_sync(_load_record, "upload_links", token)
     if record is None:
         raise LinkUploadError(410, LINK_EXPIRED)
     if record["state"] == "done":
@@ -807,7 +808,7 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
         return dict(current, state="uploading", started_at=time.time(), claim=claim)
 
     try:
-        record = await asyncio.to_thread(_change_record, "upload_links", token, take)
+        record = await anyio.to_thread.run_sync(_change_record, "upload_links", token, take)
     except RecordChanged:
         raise LinkUploadError(409, LINK_BUSY) from None
     if record is None:
@@ -818,8 +819,8 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
         raise LinkUploadError(409, LINK_BUSY)
     try:
         path = record["path"]
-        fulcra = fulcra_for(record["grant_id"])
-        session = await asyncio.to_thread(
+        fulcra = await anyio.to_thread.run_sync(fulcra_for, record["grant_id"])
+        session = await anyio.to_thread.run_sync(
             _create_upload_session, fulcra, path, length, guess_content_type(path)
         )
         # `sent` is what storage has confirmed; `pending` holds every byte after
@@ -839,7 +840,8 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
     except BaseException:
         # Let the sender try again with the same link.
         record.update(state="new")
-        _save_record("upload_links", token, record)
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(_save_record, "upload_links", token, record)
         raise
 
     result = {
@@ -849,7 +851,7 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
         "resource_uri": file_resource_uri(path),
     }
     record.update(state="done", result=result)
-    _save_record("upload_links", token, record)
+    await anyio.to_thread.run_sync(_save_record, "upload_links", token, record)
     logger.info("file_link_upload_finished", path=path, size=length)
     return result
 
