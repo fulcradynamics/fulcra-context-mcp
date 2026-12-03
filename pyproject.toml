@@ -1,6 +1,6 @@
 [project]
 name = "fulcra-context-mcp"
-version = "1.19.20"
+version = "1.19.21"
 description = "Fulcra Context MCP Server"
 license = "Apache-2.0"
 authors = [
@@ -11,7 +11,7 @@ requires-python = ">=3.13"
 dependencies = [
     "fastapi[standard]>=0.133.0",
     "fastmcp>=4.0,<5",
-    "fulcra-api @ https://github.com/fulcradynamics/fulcra-api-python/archive/50a7ed1b0c0a0ec2d3535c03e67363a06df194c1.tar.gz",
+    "fulcra-api @ https://github.com/fulcradynamics/fulcra-api-python/archive/5ac10563d6ae8567bb0426b19697005e37ff8dff.tar.gz",
     "google-cloud-storage>=2.18",
     "httpx>=0.28.1",
     "mcp[cli]>=2.3,<3",

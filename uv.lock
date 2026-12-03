@@ -672,7 +672,7 @@ server = [
 [[package]]
 name = "fulcra-api"
 version = "0.1.62"
-source = { url = "https://github.com/fulcradynamics/fulcra-api-python/archive/50a7ed1b0c0a0ec2d3535c03e67363a06df194c1.tar.gz" }
+source = { url = "https://github.com/fulcradynamics/fulcra-api-python/archive/5ac10563d6ae8567bb0426b19697005e37ff8dff.tar.gz" }
 dependencies = [
     { name = "click" },
     { name = "click-option-group" },
@@ -680,7 +680,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "puremagic" },
 ]
-sdist = { hash = "sha256:ca5013baa1e83470cc55bd25784e3ae81e4dc680195eb565ae1caeb60abaa014" }
+sdist = { hash = "sha256:93486f03831e5172d989541f518d05f5ad7d8852aafd3ae2c8c566fd9b096405" }
 
 [package.metadata]
 requires-dist = [
@@ -697,7 +697,7 @@ provides-extras = ["pandas"]
 
 [[package]]
 name = "fulcra-context-mcp"
-version = "1.19.20"
+version = "1.19.21"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },
@@ -721,7 +721,7 @@ dev = [
 requires-dist = [
     { name = "fastapi", extras = ["standard"], specifier = ">=0.133.0" },
     { name = "fastmcp", specifier = ">=4.0,<5" },
-    { name = "fulcra-api", url = "https://github.com/fulcradynamics/fulcra-api-python/archive/50a7ed1b0c0a0ec2d3535c03e67363a06df194c1.tar.gz" },
+    { name = "fulcra-api", url = "https://github.com/fulcradynamics/fulcra-api-python/archive/5ac10563d6ae8567bb0426b19697005e37ff8dff.tar.gz" },
     { name = "google-cloud-storage", specifier = ">=2.18" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3,<3" },
