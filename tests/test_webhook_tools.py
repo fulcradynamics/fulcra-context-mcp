@@ -22,7 +22,7 @@ NAMES = {'list_webhooks', 'get_webhook_events', 'create_webhook',
 CREATE = {'url': 'https://example.com/events', 'event': 'record.write'}
 
 
-@pytest.mark.parametrize('factory', [create_server, create_claude_server, create_hermes_server, create_openai_server])
+@pytest.mark.parametrize('factory', [create_server, create_claude_server, create_hermes_server])
 async def test_tools_discovered_with_only_approved_inputs(factory):
     async with Client(factory()) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
@@ -64,12 +64,13 @@ async def test_hosted_webhook_calls_require_auth(path):
     ('rotate_webhook_secret', {'webhook_id': WEBHOOK_ID}),
     ('delete_webhook', {'webhook_id': WEBHOOK_ID}),
 ])
-async def test_openai_webhook_calls_reach_api(fake_fulcra, name, args):
-    fake_fulcra.fulcra_api.return_value = b'{}'
+async def test_openai_webhook_calls_are_excluded(fake_fulcra, name, args):
     async with Client(create_openai_server()) as client:
-        result = await client.call_tool(name, args)
-    assert not result.is_error
-    fake_fulcra.fulcra_api.assert_called_once()
+        assert not NAMES & {tool.name for tool in await client.list_tools()}
+        result = await client.call_tool(name, args, raise_on_error=False)
+    assert result.is_error
+    assert 'Unknown tool' in result.content[0].text
+    fake_fulcra.fulcra_api.assert_not_called()
 
 
 @pytest.mark.parametrize('tool,path', [
