@@ -567,13 +567,6 @@ class FulcraOAuthProvider(OAuthProvider):
             )
             return None
 
-        logger.info(
-            "token_validated",
-            client_id=access_token.client_id,
-            scopes=access_token.scopes,
-            expires_at=access_token.expires_at,
-            token_prefix=token[:12],
-        )
         return access_token
 
     def _rotation(self, refresh_token: str) -> dict | None:

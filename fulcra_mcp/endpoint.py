@@ -12,6 +12,7 @@ from .apps import app_mcp
 from .fulcra_settings import settings_mcp
 from .mentions import mentions_mcp
 from .provider import oauth_provider
+from .tool_logging import ToolCallLogging
 
 INSTRUCTIONS = (
     'Use a time zone in time arguments. Start with get_user_info and get_data_catalog for data; '
@@ -26,7 +27,7 @@ INSTRUCTIONS = (
 APP_OPENERS = {'open_agent_contacts', 'open_agent_contacts_home'}
 
 
-def _create_server(instructions, tool_provider) -> FastMCP:
+def _create_server(instructions, tool_provider, endpoint: str) -> FastMCP:
     """Shared identity and registrations; endpoint policy stays with its caller."""
     server = FastMCP(
         name=server_info.DISPLAY_NAME,
@@ -40,6 +41,8 @@ def _create_server(instructions, tool_provider) -> FastMCP:
             "openai/settings": {"readTool": "get_fulcra_settings", "updateTool": "update_fulcra_settings"},
         },
     )
+    # First, so it is outermost and also logs calls later middleware answers.
+    server.add_middleware(ToolCallLogging(endpoint))
     server.add_provider(tool_provider)
     server.mount(app_mcp)
     server.mount(mentions_mcp)
@@ -47,9 +50,9 @@ def _create_server(instructions, tool_provider) -> FastMCP:
     return server
 
 
-def create_server() -> FastMCP:
+def create_server(endpoint: str = "default") -> FastMCP:
     """Build the default MCP endpoint, also used for stdio."""
-    server = _create_server(INSTRUCTIONS, FastMCPProvider(tools.tools_mcp))
+    server = _create_server(INSTRUCTIONS, FastMCPProvider(tools.tools_mcp), endpoint)
     server.add_middleware(InvitationsFirst())
     server.add_middleware(ContactAppSupport())
     return server

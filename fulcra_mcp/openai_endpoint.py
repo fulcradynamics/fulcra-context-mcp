@@ -92,6 +92,6 @@ def create_openai_server():
     provider.add_transform(ToolTransform({
         'create_share': ToolTransformConfig(description=CREATE_SHARE_DESCRIPTION),
     }))
-    server = _create_server(INSTRUCTIONS, provider)
+    server = _create_server(INSTRUCTIONS, provider, "openai")
     server.add_transform(Visibility(False, names=OPENAI_HIDDEN_TOOLS))
     return server
