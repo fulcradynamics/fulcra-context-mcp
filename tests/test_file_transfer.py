@@ -5,6 +5,7 @@ use them."""
 import base64
 import io
 import json
+import threading
 import time
 
 import pytest
@@ -462,21 +463,26 @@ async def test_a_large_spreadsheet_is_refused_before_downloading(call, fake_fulc
 
 
 async def test_conversion_runs_off_the_event_loop(call, fake_fulcra, monkeypatch):
-    import fulcra_mcp.tools as tools_module
+    loop_thread = threading.get_ident()
+    seen = {}
 
-    fake_fulcra.resolve_filepath.return_value = [FILE]
+    def fake_resolve(*args, **kwargs):
+        seen["resolve"] = threading.get_ident()
+        return [FILE]
+
+    real_convert = ft.spreadsheet_as_csv
+
+    def recording_convert(data, max_chars):
+        seen["convert"] = threading.get_ident()
+        return real_convert(data, max_chars)
+
+    fake_fulcra.resolve_filepath.side_effect = fake_resolve
     _download_returns(fake_fulcra, _xlsx())
-    ran = []
-    real = tools_module.asyncio.to_thread
-
-    async def recording(func, *args):
-        ran.append(func.__name__)
-        return await real(func, *args)
-
-    monkeypatch.setattr(tools_module.asyncio, "to_thread", recording)
+    monkeypatch.setattr(ft, "spreadsheet_as_csv", recording_convert)
     await call("read_file", {"path": "/reports/q3.xlsx"})
 
-    assert ran == ["spreadsheet_as_csv"]
+    assert seen["resolve"] != loop_thread
+    assert seen["convert"] != loop_thread
 
 
 async def test_text_is_read_only_as_far_as_max_bytes(call, fake_fulcra):

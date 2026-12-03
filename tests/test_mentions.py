@@ -181,7 +181,7 @@ CASES = json.loads((Path(__file__).parent / "fixtures/connection-discovery.json"
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c["name"])
-async def test_discovery_parity(case, fake_fulcra):
+def test_discovery_parity(case, fake_fulcra):
     narrow = {"data_types": ["Event/a"], "with_user_ids": ["peer"], "share_all_data": False}
     outgoing = case.get("outgoing", [narrow])
     if "extra" in case:
@@ -197,7 +197,7 @@ async def test_discovery_parity(case, fake_fulcra):
                for e in case.get("catalog", [{"id": "Event/a", "name": "Mesh Outbox"}])]
     fake_fulcra.get_fulcra_userid.return_value = "me"
     backend(fake_fulcra, catalog, [raw(s) for s in outgoing], [raw(s) for s in case.get("incoming", [])])
-    assert list(await mentions._discover_threads()) == case["expected"]
+    assert list(mentions._discover_threads()) == case["expected"]
 
 
 DIRECT_PEER = "7c9e6679-7425-40de-944b-e07fc1f90ae7"

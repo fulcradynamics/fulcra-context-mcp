@@ -81,13 +81,13 @@ def backend(monkeypatch):
     return state
 
 
-async def assess():
-    return await tools.set_contact_status(OUT, PEER, True, 'Decision needed')
+def assess():
+    return tools.set_contact_status(OUT, PEER, True, 'Decision needed')
 
 
-async def test_real_sdk_unicode_roundtrip(backend):
+def test_real_sdk_unicode_roundtrip(backend):
     reason = 'Awaiting user’s decision — José / 需要确认'
-    result = await tools.set_contact_status(OUT, PEER, True, reason)
+    result = tools.set_contact_status(OUT, PEER, True, reason)
     assert result['verified'] is True
     assert len(backend['writes']) == 1
     assert result['assessment']['reason'] == reason
@@ -97,9 +97,9 @@ async def test_real_sdk_unicode_roundtrip(backend):
     assert remove_status(backend['row']['description']) == DESCRIPTION + '\n'
 
 
-async def test_real_sdk_transport_preservation_and_independent_readback(backend):
+def test_real_sdk_transport_preservation_and_independent_readback(backend):
     before = datetime.now(timezone.utc).replace(microsecond=0)
-    result = await assess()
+    result = assess()
     assert result['verified'] is True
     assert len(backend['writes']) == 1
     assert backend['calls'] == [('GET','/data/v1/catalog'), ('PUT','/input/v1/data_type/'+OUT),
@@ -112,28 +112,28 @@ async def test_real_sdk_transport_preservation_and_independent_readback(backend)
 
 
 @pytest.mark.parametrize('change', [dict(fulcra_userid=PEER), dict(description=None), dict(recordable=False), dict(record_spec={'type':'metric'}), dict(api_version='v1alpha1'), dict(description=DESCRIPTION+'\n[contact_status: bad]')])
-async def test_invalid_or_peer_metadata_never_writes(backend, change):
+def test_invalid_or_peer_metadata_never_writes(backend, change):
     backend['row'].update(change)
-    assert (await assess())['verified'] is False
+    assert (assess())['verified'] is False
     assert not backend['writes']
 
 
-async def test_schema_required_but_broad_access_does_not_block_status(backend):
+def test_schema_required_but_broad_access_does_not_block_status(backend):
     backend['schema'] = {'properties': {}}
-    assert (await assess())['verified'] is False
+    assert (assess())['verified'] is False
     backend.pop('schema')
     backend['shares'].append(dict(share_all_data=True, fulcra_data_types=[], permissions=[]))
-    assert (await assess())['verified'] is True
+    assert (assess())['verified'] is True
     assert len(backend['writes']) == 1
 
 
 @pytest.mark.parametrize('option', [dict(persist=False), dict(mutation={'description': None}), dict(denied=True)])
-async def test_unverified_or_denied_is_best_effort_no_retry(backend, option):
+def test_unverified_or_denied_is_best_effort_no_retry(backend, option):
     backend.update(option)
-    assert (await assess())['verified'] is False
+    assert (assess())['verified'] is False
     assert len(backend['writes']) == 1
 
 
-async def test_backend_updated_timestamp_does_not_prevent_verified_status(backend):
+def test_backend_updated_timestamp_does_not_prevent_verified_status(backend):
     backend['mutation'] = {'updated_at': '2026-10-13T12:00:00Z'}
-    assert (await assess())['verified'] is True
+    assert (assess())['verified'] is True

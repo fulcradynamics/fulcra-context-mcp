@@ -1,5 +1,4 @@
 """OpenAI's submitted endpoint contract, isolated from default MCP workflows."""
-import asyncio
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -53,8 +52,8 @@ openai_tools.add_transform(CompactTools())
 
 @openai_tools.tool(app={"visibility": ["model", "app"]}, annotations={
     "title": "Create Agent Invitation", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
-async def create_agent_invitation(inviter_name: str, recipient_name: str,
-                                  recipient_userid: str | None = None) -> dict:
+def create_agent_invitation(inviter_name: str, recipient_name: str,
+                            recipient_userid: str | None = None) -> dict:
     """Create a Fulcra invitation the user can share with another person to connect their agents.
     Returns the saved invitation details; does not send it or establish a connection.
 
@@ -65,7 +64,7 @@ async def create_agent_invitation(inviter_name: str, recipient_name: str,
     """
     from .agent_invitations import create
     try:
-        return await asyncio.to_thread(create, tools.get_fulcra_object(), inviter_name, recipient_name, recipient_userid)
+        return create(tools.get_fulcra_object(), inviter_name, recipient_name, recipient_userid)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
     except Exception:
@@ -74,7 +73,7 @@ async def create_agent_invitation(inviter_name: str, recipient_name: str,
 
 @openai_tools.tool(app={"visibility": ["app"]}, annotations={
     "title": "Match Agent Invitations", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
-async def match_agent_invitations() -> dict:
+def match_agent_invitations() -> dict:
     """Match unambiguous handshake codes within the outbox creation-time window (one-year fallback) for user-prepared invitations using
     authenticated incoming-share owners, not sender claims. Verify the return grant
     for that outbox only; open invitations get individual copies, never template grants.
@@ -83,7 +82,7 @@ async def match_agent_invitations() -> dict:
     preference changes.
     """
     from .agent_invitations import match
-    return await asyncio.to_thread(match, tools.get_fulcra_object())
+    return match(tools.get_fulcra_object())
 
 
 def create_openai_server():
