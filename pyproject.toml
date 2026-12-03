@@ -11,7 +11,7 @@ requires-python = ">=3.13"
 dependencies = [
     "fastapi[standard]>=0.133.0",
     "fastmcp>=4.0,<5",
-    "fulcra-api @ https://github.com/fulcradynamics/fulcra-api-python/archive/2ae25ab9f6d1c16ba2b1950f2c2a87cb6d9517c9.tar.gz",
+    "fulcra-api @ https://github.com/fulcradynamics/fulcra-api-python/archive/d6349c99f19ae53108c7b245a405a5917dc3b487.tar.gz",
     "google-cloud-storage>=2.18",
     "httpx>=0.28.1",
     "mcp[cli]>=2.3,<3",
