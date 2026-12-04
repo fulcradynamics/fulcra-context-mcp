@@ -4,6 +4,12 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.19.21 release notes
+
+- Contacts UI v87 groups attached model context under Fulcra instead of ChatGPT's
+  default Context label. Context text and clearing behavior are unchanged.
+  Earlier UI bundles stay intact.
+
 ## 1.19.20 release notes
 
 - Contacts UI v86: with no sender name chosen and no single earlier one in the

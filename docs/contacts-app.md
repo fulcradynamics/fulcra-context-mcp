@@ -232,6 +232,11 @@ uses a contrasting `surface` fill with the same divider outline.
 
 ## UI versions
 
+Context text blocks sent through `ui/update-model-context` carry
+`_meta["openai/group"]: {"title": "Fulcra"}` so ChatGPT groups them under Fulcra
+instead of its default Context label. This metadata does not change model-visible
+text. Empty context replacements still clear attachments without a group.
+
 A host can store a tool's `ui.resourceUri` when a connector or plugin is
 published and keep requesting it after the server has moved on. The published
 ChatGPT app stored contacts v82; when v83 replaced it, the read failed with
