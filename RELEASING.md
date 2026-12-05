@@ -4,6 +4,15 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.21.0 release notes
+
+- Add webhook-only MCP Events discovery, subscribe/refresh and unsubscribe over
+  the existing authenticated endpoints. Advertise `record.write` once with
+  upstream filters, and isolate OpenAI capability/error compatibility.
+- Require input-service callback verification before activation. Subscriptions,
+  expiry and delivery remain upstream; no replay, poll/push or UI changes.
+  See [Events](docs/events.md) for deployment requirements and limitations.
+
 ## 1.20.0 release notes
 
 - Add webhook event discovery, listing, creation, explicit secret updates,
