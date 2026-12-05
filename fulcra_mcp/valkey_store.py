@@ -1,4 +1,7 @@
-"""Valkey for the OAuth proxy's state, signed in with Google Cloud IAM.
+"""Valkey for the OAuth proxy's state: TLS, and optionally Google Cloud IAM.
+
+TLS is on by default; Memorystore's certificates come from its own CA, given
+in ``VALKEY_CA_CERT``.
 
 Memorystore for Valkey with IAM authentication takes the service account's
 OAuth access token as the ``AUTH`` password. On Cloud Run that token comes
@@ -23,8 +26,16 @@ import time
 
 import httpx
 import structlog
-from glide import GlideClientConfiguration, NodeAddress, ServerCredentials
+from glide import (
+    AdvancedGlideClientConfiguration,
+    GlideClientConfiguration,
+    NodeAddress,
+    ServerCredentials,
+    TlsAdvancedConfiguration,
+)
 from key_value.aio.stores.valkey import ValkeyStore
+
+from .settings import Settings
 
 logger = structlog.getLogger(__name__)
 
@@ -86,22 +97,45 @@ class MetadataAccessToken:
         logger.info("valkey_iam_token_renewed", expires_in=lifetime)
 
 
+def valkey_config(cfg: Settings, password: str | None = None) -> GlideClientConfiguration:
+    if not cfg.valkey_host:
+        raise ValueError("OAUTH_STORAGE=valkey needs VALKEY_HOST")
+    advanced = None
+    if cfg.valkey_tls and cfg.valkey_ca_cert:
+        advanced = AdvancedGlideClientConfiguration(
+            tls_config=TlsAdvancedConfiguration(
+                root_pem_cacerts=cfg.valkey_ca_cert.get_secret_value().encode()
+            )
+        )
+    return GlideClientConfiguration(
+        addresses=[NodeAddress(host=cfg.valkey_host, port=cfg.valkey_port)],
+        use_tls=cfg.valkey_tls,
+        credentials=ServerCredentials(password=password) if password else None,
+        advanced_config=advanced,
+    )
+
+
+def build_valkey_store(cfg: Settings, token: MetadataAccessToken | None = None) -> ValkeyStore:
+    """The Valkey store for these settings. Connects on first use, so startup
+    doesn't wait on Valkey."""
+    if cfg.valkey_iam_auth:
+        return IamValkeyStore(cfg, token or MetadataAccessToken())
+    return ValkeyStore(config=valkey_config(cfg))
+
+
 class IamValkeyStore(ValkeyStore):
     """A ``ValkeyStore`` that authenticates with the service account's token."""
 
-    def __init__(self, *, host: str, port: int, token: MetadataAccessToken | None = None):
-        self._address = NodeAddress(host=host, port=port)
-        self._iam_token = token or MetadataAccessToken()
+    def __init__(self, cfg: Settings, token: MetadataAccessToken):
+        self._settings = cfg
+        self._iam_token = token
         self._sent_token: str | None = None
         # Replaced in _setup, once there is a token to sign in with.
-        super().__init__(config=GlideClientConfiguration(addresses=[self._address]))
+        super().__init__(config=valkey_config(cfg))
 
     async def _setup(self) -> None:
         token = await self._iam_token.get()
-        self._client_config = GlideClientConfiguration(
-            addresses=[self._address],
-            credentials=ServerCredentials(password=token),
-        )
+        self._client_config = valkey_config(self._settings, password=token)
         await super()._setup()
         self._sent_token = token
 
