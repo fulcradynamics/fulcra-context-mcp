@@ -5,8 +5,11 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from structlog.testing import capture_logs
 
+from fulcra_mcp import credentials
 from fulcra_mcp.main import mcp
+from fulcra_mcp.settings import settings
 from fulcra_mcp.tool_logging import ToolCallLogging
+from test_stateless import mcp_client
 
 
 async def test_a_tool_call_logs_name_endpoint_timing_and_size(fake_fulcra):
@@ -72,3 +75,22 @@ async def test_an_unexpected_exception_logs_a_failure_naming_the_original_error(
     assert entry["error_type"] == "RuntimeError"
     assert entry["error"] == "boom"
     assert not [e for e in logs if e["event"] == "tool_call_refused"]
+
+
+async def test_a_hosted_tool_call_logs_the_fulcra_user(tmp_path, monkeypatch, authorize, fake_fulcra):
+    """Through the real HTTP auth: the user is the Fulcra user id claim in
+    their access token, not the Auth0 subject."""
+    fake_fulcra.get_user_info.return_value = {}
+    monkeypatch.setattr(settings, "fulcra_environment", "hosted")
+    monkeypatch.setattr(credentials, "_hosted_api", lambda access_token, expires_at: fake_fulcra)
+    authorize("mcp_user", fulcra_userid="fulcra-user-1")
+    call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "get_user_info", "arguments": {}}}
+    with capture_logs() as logs:
+        async with mcp_client(tmp_path) as http:
+            response = await http.post("/mcp", json=call, headers={"Authorization": "Bearer mcp_user"})
+    assert response.status_code == 200
+    [entry] = [e for e in logs if e["event"] == "tool_call"]
+    assert entry["fulcra_userid"] == "fulcra-user-1"
+    assert "sub" not in entry
+

@@ -2744,49 +2744,6 @@ def create_group(
     return "Created group: " + json.dumps(_slim_group(group))
 
 
-def debug_token_info() -> str:
-    """Return info about the local session's Fulcra credentials.
-
-    Shows expiry and refresh-token presence for the stdio session's stored
-    credentials. Useful for diagnosing authentication issues.
-    """
-    from . import credentials as credentials_module
-
-    if (
-        credentials_module.stdio_fulcra is not None
-        and credentials_module.stdio_fulcra.fulcra_credentials is not None
-    ):
-        creds = credentials_module.stdio_fulcra.fulcra_credentials
-        source = "active session"
-    else:
-        creds = credentials_module._load_stdio_credentials()
-        source = "credentials file"
-    if creds is None:
-        return json.dumps(
-            {
-                "error": "No stored Fulcra credentials; the first data tool call "
-                "will start the device login flow."
-            }
-        )
-    return json.dumps(
-        {
-            "source": source,
-            "fulcra_token_expires_at": str(creds.access_token_expiration),
-            "fulcra_token_expired": creds.is_expired(),
-            "fulcra_has_refresh_token": bool(creds.refresh_token),
-        }
-    )
-
-
-# Token debugging is only exposed on local stdio servers; the deployed server
-# must not leak token details to MCP clients.
-if settings.fulcra_environment == "stdio":
-    tools_mcp.tool(
-        debug_token_info,
-        annotations={"title": "Debug Token Info", "readOnlyHint": True},
-    )
-
-
 USER_INFO_HIDDEN_FIELDS = ("status", "tier", "service_status", "intercom_token")
 
 

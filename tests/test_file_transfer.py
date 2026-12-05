@@ -363,8 +363,7 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
         "tok",
         {"grant_id": "g", "file_id": "f-1", "fulcra_userid": None, "name": "Q3 résumé.xlsx", "expires_at": time.time() + 60},
     )
-    monkeypatch.setattr(main.oauth_provider, "reload_grant", lambda grant_id: object())
-    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id, creds: fake_fulcra)
+    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id: fake_fulcra)
     upstream = io.BytesIO(b"spreadsheet")
     upstream.headers = {"Content-Length": "11"}
     fake_fulcra.download_file.return_value = upstream
@@ -626,8 +625,7 @@ def link_uploads(monkeypatch, put_chunks):
         return {"url": "https://storage.example/up", "file": dict(FILE, size=size)}
 
     monkeypatch.setattr(ft, "_create_upload_session", fake_session)
-    monkeypatch.setattr(main.oauth_provider, "reload_grant", lambda grant_id: object())
-    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id, creds: object())
+    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id: object())
     monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example")
     token = ft.make_upload_link("/reports/q3.xlsx", "grant-1").rsplit("/", 1)[1]
     return TestClient(main.app), token, sessions
@@ -774,7 +772,7 @@ def test_an_expired_or_ended_upload_link_says_so(link_uploads, monkeypatch, put_
 
     client, token, _ = link_uploads
     unknown = client.put("/files/upload/not-a-token", content=b"abc")
-    monkeypatch.setattr(main.oauth_provider, "reload_grant", lambda grant_id: None)
+    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id: None)
     ended = client.put(f"/files/upload/{token}", content=b"abc")
 
     assert unknown.status_code == 410 and "expired" in unknown.text

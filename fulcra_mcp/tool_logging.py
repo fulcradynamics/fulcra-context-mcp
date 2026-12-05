@@ -14,9 +14,11 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from mcp.server.auth.middleware.auth_context import get_access_token
 
-from .provider import oauth_provider
-
 logger = structlog.get_logger(__name__)
+
+# The Fulcra user id in a Fulcra (Auth0) access token; fulcra-api's
+# get_fulcra_userid reads the same claim.
+FULCRA_USERID_CLAIM = "fulcradynamics.com/userid"
 
 
 def _result_chars(result) -> int | None:
@@ -37,8 +39,7 @@ class ToolCallLogging(Middleware):
             "endpoint": self.endpoint,
             "arguments": sorted((context.message.arguments or {}).keys()),
             "client_id": token.client_id if token else None,
-            # In memory: load_access_token has already restored it for this token.
-            "grant_id": oauth_provider.token_grant.get(token.token) if token else None,
+            "fulcra_userid": (token.claims or {}).get(FULCRA_USERID_CLAIM) if token else None,
         }
         start = time.perf_counter()
         try:

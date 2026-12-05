@@ -128,7 +128,7 @@ async def test_in_process_budget_and_essential_instructions():
         instructions = client.instructions
     assert len(instructions.encode()) <= measure.DESCRIPTION_LIMIT
     rows = [measure.codex_spec(t.model_dump(by_alias=True, exclude_none=True), "fulcra", instructions)
-            for t in tools if not measure.app_only(t) and t.name != "debug_token_info"]
+            for t in tools if not measure.app_only(t)]
     result = measure.budget(rows)
     assert result["candidate_bytes"] <= measure.TOTAL_LIMIT
     assert not any(r["generic_schema_fallback"] or r["schema_compacted"] for r in rows)
@@ -201,9 +201,8 @@ def test_prod_subprocess_report_and_explicit_stdio():
     stdio = json.loads(subprocess.check_output(command + ["--environment", "stdio"], env=env, text=True))
     assert prod["environment"] == "prod"
     assert stdio["environment"] == "stdio"
-    assert "debug_token_info" not in {r["name"] for r in prod["tools"]}
-    assert "debug_token_info" in {r["name"] for r in stdio["tools"]}
-    assert prod["excluded_local_only"] == ["debug_token_info"]
+    # Local and hosted servers offer the same model-facing tools.
+    assert prod["excluded_local_only"] == []
     assert "start_file_upload" in prod["excluded_app_only"]
     assert prod["raw_mcp_tools_json_bytes"] > 0
     assert prod["remaining_shared_bytes"] == measure.TOTAL_LIMIT - prod["charged_bytes"]

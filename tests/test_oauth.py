@@ -1,0 +1,329 @@
+"""The hosted server's OAuth: FastMCP's OIDCProxy in front of Fulcra's Auth0.
+
+The app under test (fulcra_mcp.main) has a real FulcraOIDCProxy whose Auth0
+discovery is stubbed (conftest.make_test_provider). Token *validation* there is
+faked, since it would need a real Auth0 token; the tests below that build their
+own provider use the proxy's real stores instead.
+"""
+
+import re
+import time
+import urllib.parse
+
+import httpx
+import pytest
+from fastmcp.server.auth.oauth_proxy.models import JTIMapping, UpstreamTokenSet
+from mcp.server.auth.provider import AuthorizationParams, AuthorizeError
+from mcp.shared.auth import OAuthClientInformationFull
+
+from conftest import make_test_provider
+from fulcra_mcp import file_transfer, oauth
+from fulcra_mcp.main import app
+from fulcra_mcp.settings import Settings, settings
+
+ORIGIN = "http://localhost:4499"  # the test provider's OIDC_SERVER_URL
+MOUNTS = ["", "/mcp", "/MCP", "/openai/mcp", "/claude/mcp", "/hermes/mcp"]
+
+
+def http_client(**kwargs) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN, **kwargs)
+
+
+# --- discovery ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mount", MOUNTS)
+async def test_authorization_server_metadata_names_the_server_origin(mount):
+    async with http_client() as client:
+        response = await client.get(f"{mount}/.well-known/oauth-authorization-server")
+
+    assert response.status_code == 200
+    doc = response.json()
+    assert doc["issuer"] == f"{ORIGIN}/"
+    assert doc["authorization_endpoint"] == f"{ORIGIN}/authorize"
+    assert doc["token_endpoint"] == f"{ORIGIN}/token"
+    assert doc["registration_endpoint"] == f"{ORIGIN}/register"
+
+
+@pytest.mark.parametrize(
+    "path, resource",
+    [
+        ("/.well-known/oauth-protected-resource", f"{ORIGIN}/"),
+        ("/.well-known/oauth-protected-resource/mcp", f"{ORIGIN}/mcp"),
+        ("/.well-known/oauth-protected-resource/openai/mcp", f"{ORIGIN}/openai/mcp"),
+        ("/.well-known/oauth-protected-resource/claude/mcp", f"{ORIGIN}/claude/mcp"),
+        ("/.well-known/oauth-protected-resource/hermes/mcp", f"{ORIGIN}/hermes/mcp"),
+    ],
+)
+async def test_protected_resource_metadata_names_each_endpoint(path, resource):
+    async with http_client() as client:
+        doc = (await client.get(path)).json()
+
+    assert doc["resource"] == resource
+    assert doc["authorization_servers"] == [f"{ORIGIN}/"]
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/mcp", "/mcp/", "/MCP", "/MCP/",
+    "/openai/mcp", "/openai/mcp/", "/claude/mcp", "/claude/mcp/",
+    "/hermes/mcp", "/hermes/mcp/",
+])
+async def test_401_metadata_identifies_requested_endpoint(path):
+    async with http_client() as client:
+        response = await client.post(path, json={})
+        assert response.status_code == 401
+        challenge = response.headers["www-authenticate"]
+        metadata_url = re.search(r'resource_metadata="([^"]+)"', challenge)
+        assert metadata_url, challenge
+        metadata = await client.get(metadata_url.group(1))
+
+    assert metadata.status_code == 200
+    assert metadata.json()["resource"] == str(response.request.url)
+
+
+# --- login --------------------------------------------------------------------
+
+
+@pytest.fixture
+async def login_proxy():
+    """A provider that sends the user straight to Auth0 (no consent page),
+    with one registered client."""
+    proxy = make_test_provider(ORIGIN, oauth_consent="never")
+    proxy.set_mcp_path("/")
+    client = OAuthClientInformationFull(
+        client_id="client-1",
+        redirect_uris=["https://client.example/cb"],
+        token_endpoint_auth_method="none",
+    )
+    await proxy.register_client(client)
+    return proxy, await proxy.get_client("client-1")
+
+
+def authorize_params(resource: str | None = None) -> AuthorizationParams:
+    return AuthorizationParams(
+        state="client-state",
+        scopes=["openid", "profile"],
+        code_challenge="x" * 43,
+        redirect_uri="https://client.example/cb",
+        redirect_uri_provided_explicitly=True,
+        resource=resource,
+    )
+
+
+async def test_login_goes_to_auth0_for_a_refreshable_fulcra_api_token(login_proxy):
+    proxy, client = login_proxy
+
+    url = await proxy.authorize(client, authorize_params())
+
+    assert url.startswith("https://auth.example/authorize?")
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    # Unchanged from the earlier provider, so Auth0's allowed callbacks match.
+    assert query["redirect_uri"] == [f"{ORIGIN}/callback"]
+    assert query["client_id"] == ["test-client"]
+    assert query["audience"] == ["https://api.example/"]
+    assert set(query["scope"][0].split()) >= {"openid", "profile", "email", "offline_access"}
+    assert query["code_challenge_method"] == ["S256"]
+    # Auth0 would take a resource as the API to issue for, over the audience.
+    assert "resource" not in query
+
+
+@pytest.mark.parametrize("mount", ["/", "/mcp", "/openai/mcp", "/claude/mcp", "/hermes/mcp"])
+async def test_a_resource_naming_any_endpoint_is_accepted(login_proxy, mount):
+    proxy, client = login_proxy
+
+    url = await proxy.authorize(client, authorize_params(resource=f"{ORIGIN}{mount}"))
+
+    assert url.startswith("https://auth.example/authorize?")
+
+
+async def test_a_resource_on_another_server_is_refused(login_proxy):
+    proxy, client = login_proxy
+
+    with pytest.raises(AuthorizeError):
+        await proxy.authorize(client, authorize_params(resource="https://elsewhere.example/mcp"))
+
+
+async def test_the_callback_route_is_served():
+    async with http_client() as client:
+        response = await client.get("/callback", params={"code": "c", "state": "unknown"})
+    # Handled by the proxy (an unknown login), not a 404 or the MCP endpoint.
+    assert response.status_code == 400
+
+
+# --- acting for a login later (file links) -----------------------------------
+
+
+@pytest.fixture
+def grants():
+    """A provider holding one login: a JTI mapping and its Auth0 tokens."""
+    proxy = make_test_provider(ORIGIN)
+    proxy.set_mcp_path("/")
+
+    async def add(expires_in: float, refresh_token: str | None = "auth0-refresh"):
+        now = time.time()
+        tokens = UpstreamTokenSet(
+            upstream_token_id="grant-1",
+            access_token="auth0-access",
+            refresh_token=refresh_token,
+            refresh_token_expires_at=None,
+            expires_at=now + expires_in,
+            token_type="Bearer",
+            scope="openid profile",
+            client_id="client-1",
+            created_at=now,
+        )
+        await proxy._upstream_token_store.put(key="grant-1", value=tokens)
+        await proxy._jti_mapping_store.put(
+            key="jti-1", value=JTIMapping(jti="jti-1", upstream_token_id="grant-1", created_at=now)
+        )
+        return proxy.jwt_issuer.issue_access_token(client_id="client-1", scopes=["openid"], jti="jti-1")
+
+    return proxy, add
+
+
+async def test_an_mcp_token_names_its_login(grants):
+    proxy, add = grants
+    bearer = await add(expires_in=3600)
+
+    assert await proxy.grant_id_for_bearer(bearer) == "grant-1"
+    assert await proxy.grant_id_for_bearer("not-a-jwt") is None
+    other = make_test_provider(ORIGIN, jwt_signing_key="another-key-" + "y" * 32)
+    other.set_mcp_path("/")
+    assert await other.grant_id_for_bearer(bearer) is None
+
+
+async def test_a_fresh_auth0_token_is_used_as_is(grants, monkeypatch):
+    proxy, add = grants
+    await add(expires_in=3600)
+
+    async def no_refresh(tokens):
+        raise AssertionError("refreshed a fresh token")
+
+    monkeypatch.setattr(proxy, "_try_transparent_refresh", no_refresh)
+
+    token, expires_at = await proxy.upstream_access_token("grant-1")
+    assert token == "auth0-access" and expires_at > time.time() + 3000
+    assert await proxy.upstream_access_token("unknown-grant") is None
+
+
+async def test_an_expiring_auth0_token_is_refreshed_first(grants, monkeypatch):
+    proxy, add = grants
+    await add(expires_in=30)
+
+    async def refresh(tokens):
+        tokens.access_token = "auth0-refreshed"
+        tokens.expires_at = time.time() + 3600
+        await proxy._upstream_token_store.put(key=tokens.upstream_token_id, value=tokens)
+        return tokens
+
+    monkeypatch.setattr(proxy, "_try_transparent_refresh", refresh)
+
+    token, _ = await proxy.upstream_access_token("grant-1")
+    assert token == "auth0-refreshed"
+
+
+async def test_a_login_that_cannot_be_renewed_has_ended(grants, monkeypatch):
+    proxy, add = grants
+    await add(expires_in=-10)
+
+    async def refused(tokens):
+        raise RuntimeError("refresh token revoked")
+
+    monkeypatch.setattr(proxy, "_try_transparent_refresh", refused)
+
+    assert await proxy.upstream_access_token("grant-1") is None
+
+
+@pytest.mark.parametrize(
+    "tool, arguments, link",
+    [
+        ("write_file", {"path": "/reports/q3.xlsx", "encoding": "upload_link"}, "/files/upload/"),
+        ("read_file", {"path": "/reports/q3.xlsx", "as_link": True}, "/files/download/"),
+    ],
+)
+async def test_file_links_are_made_for_the_caller_s_login(
+    monkeypatch, tmp_path, fake_fulcra, authorize, tool, arguments, link
+):
+    """Through the real endpoint: tools run in worker threads, and must still
+    find the request's login."""
+    fake_fulcra.resolve_filepath.return_value = [
+        {"id": "file-1", "name": "q3.xlsx", "path": "/reports/q3.xlsx", "size": 3}
+    ]
+    monkeypatch.setattr(settings, "fulcra_environment", "hosted")
+    monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example/")
+    monkeypatch.setattr(settings, "state_path", tmp_path)
+    grant = authorize("mcp_test")
+    headers = {
+        "Authorization": "Bearer mcp_test",
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments}}
+    async with app.router.lifespan_context(app), http_client(headers=headers) as client:
+        response = await client.post("/mcp", json=call)
+
+    assert response.status_code == 200
+    token = re.search(rf"https://mcp\.example{link}([A-Za-z0-9_-]+)", response.text).group(1)
+    kind = "upload_links" if "upload" in link else "download_links"
+    assert file_transfer._load_record(kind, token)["grant_id"] == grant
+
+
+def test_without_a_configured_origin_links_point_at_localhost(monkeypatch):
+    monkeypatch.setattr(settings, "oidc_server_url", None)
+    assert settings.public_origin == f"http://localhost:{settings.port}"
+
+
+# --- state storage --------------------------------------------------------------
+
+
+def hosted_settings(tmp_path, **overrides) -> Settings:
+    values = dict(
+        fulcra_environment="hosted",
+        oidc_server_url=ORIGIN,
+        oidc_client_id="test-client",
+        fulcra_oidc_domain="auth.example",
+        fulcra_api="https://api.example/",
+        jwt_signing_key="k" * 48,
+        state_path=tmp_path,
+        valkey_host=None,
+        oauth_storage=None,
+    )
+    return Settings(**(values | overrides))
+
+
+async def test_oauth_state_is_encrypted_on_disk_and_survives_a_restart(tmp_path):
+    cfg = hosted_settings(tmp_path)
+    assert oauth.storage_backend(cfg) == "file"
+
+    await oauth.build_client_storage(cfg).put(
+        key="k", value={"refresh_token": "auth0-secret"}, collection="mcp-upstream-tokens"
+    )
+
+    on_disk = b"".join(p.read_bytes() for p in (tmp_path / "oauth").rglob("*") if p.is_file())
+    assert on_disk and b"auth0-secret" not in on_disk
+    # A new process with the same key reads it back.
+    again = oauth.build_client_storage(hosted_settings(tmp_path))
+    assert await again.get(key="k", collection="mcp-upstream-tokens") == {"refresh_token": "auth0-secret"}
+    # Under another key it reads as missing: the client signs in again.
+    other = oauth.build_client_storage(hosted_settings(tmp_path, jwt_signing_key="j" * 48))
+    assert await other.get(key="k", collection="mcp-upstream-tokens") is None
+
+
+def test_valkey_is_used_when_configured(tmp_path):
+    from key_value.aio.stores.valkey import ValkeyStore
+
+    cfg = hosted_settings(tmp_path, valkey_host="valkey.internal")
+    assert oauth.storage_backend(cfg) == "valkey"
+    # Connects lazily: building it needs no server.
+    assert isinstance(oauth._raw_store(cfg), ValkeyStore)
+    assert oauth.storage_backend(hosted_settings(tmp_path, valkey_host="v", oauth_storage="file")) == "file"
+
+
+def test_a_hosted_server_refuses_to_start_without_its_settings(tmp_path):
+    with pytest.raises(RuntimeError, match="OIDC_SERVER_URL.*JWT_SIGNING_KEY|JWT_SIGNING_KEY.*OIDC_SERVER_URL"):
+        oauth.build_oauth_provider(hosted_settings(tmp_path, oidc_server_url=None, jwt_signing_key=None))
+
+
+def test_a_stdio_server_has_no_oauth_provider(tmp_path):
+    assert oauth.build_oauth_provider(hosted_settings(tmp_path, fulcra_environment="stdio")) is None
