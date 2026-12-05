@@ -92,6 +92,14 @@ While developing locally, the `scripts/simulate_tools.py` script simulates what 
 FULCRA_ENVIRONMENT=stdio uv run python scripts/simulate_tools.py --command "uv run fulcra-context-mcp"
 ```
 
+## MCP Events
+
+Webhook-only `events/list`, `events/subscribe` and `events/unsubscribe` use the
+existing authenticated endpoints. The catalog contains `record.write` with
+upstream filters; OpenAI has a separate capability profile. Requires backend
+callback verification. See [Events](docs/events.md) for the lifecycle, deployment
+prerequisites and initial limitations. No poll or push delivery.
+
 ## Bugs / Feature Requests
 
 Please feel free to reach out via [the GitHub repo for this project](https://github.com/fulcradynamics/fulcra-context-mcp) or [join our Discord](https://discord.com/invite/aunahVEnPU) to reach out directly.  Email also works (`support@fulcradynamics.com`).

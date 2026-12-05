@@ -3,6 +3,7 @@ import asyncio
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers import FastMCPProvider
 from fastmcp.server.transforms import ToolTransform, Transform, Visibility
 from fastmcp.tools.tool_transform import ToolTransformConfig
@@ -90,6 +91,21 @@ async def match_agent_invitations() -> dict:
     return await asyncio.to_thread(match, tools.get_fulcra_object())
 
 
+class OpenAIEvents(Middleware):
+    """OpenAI advertises bare events rather than the namespaced extension."""
+    async def advertise(self, context, call_next):
+        from .events import EVENTS_EXTENSION
+        response = await call_next(context)
+        response = response.model_dump(by_alias=True, exclude_none=True)
+        capabilities = response['capabilities']
+        capabilities.get('extensions', {}).pop(EVENTS_EXTENSION, None)
+        capabilities['events'] = {}
+        return response
+
+    on_initialize = advertise
+    on_discover = advertise
+
+
 def create_openai_server():
     """Compose shared tools with frozen OpenAI invitations and sharing wording."""
     provider = FastMCPProvider(tools.tools_mcp)
@@ -97,6 +113,9 @@ def create_openai_server():
     provider.add_transform(ToolTransform({
         'create_share': ToolTransformConfig(description=CREATE_SHARE_DESCRIPTION),
     }))
+    from .events import WebhookEvents
     server = _create_server(INSTRUCTIONS, provider)
+    server.add_extension(WebhookEvents(protocol_versions=None, callback_error_code=-32015))
+    server.add_middleware(OpenAIEvents())
     server.add_transform(Visibility(False, names=OPENAI_HIDDEN_TOOLS))
     return server

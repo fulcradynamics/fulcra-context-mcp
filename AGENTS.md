@@ -125,7 +125,8 @@ subscription IDs for `update_webhook` (supply a secret), `rotate_webhook_secret`
 effective secret only after success; save it securely and update the receiver's
 signature verifier. Recreating the same URL/event/arguments replaces its secret.
 Expiry and delivery-format inputs are omitted. OpenAI excludes these management
-tools; native MCP Events integration is separate work, not implemented here.
+tools; native webhook-only MCP Events are described in [docs/events.md](docs/events.md).
+The backend must advertise callback-verification support before subscriptions work.
 
 ### Changing a panel UI (for contributors)
 
