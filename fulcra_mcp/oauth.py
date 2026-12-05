@@ -158,6 +158,10 @@ def _raw_store(cfg: Settings) -> AsyncKeyValue:
         if not cfg.valkey_host:
             raise ValueError("OAUTH_STORAGE=valkey needs VALKEY_HOST")
         # Connects on first use, so startup doesn't wait on Valkey.
+        if cfg.valkey_iam_auth:
+            from .valkey_store import IamValkeyStore
+
+            return IamValkeyStore(host=cfg.valkey_host, port=cfg.valkey_port)
         return ValkeyStore(host=cfg.valkey_host, port=cfg.valkey_port)
     if backend == "memory":
         from key_value.aio.stores.memory import MemoryStore
@@ -187,6 +191,7 @@ def build_client_storage(cfg: Settings) -> AsyncKeyValue:
     logger.info(
         "oauth_storage_configured",
         backend=backend,
+        valkey_auth=("iam" if cfg.valkey_iam_auth else "none") if backend == "valkey" else None,
         location=(
             f"{cfg.valkey_host}:{cfg.valkey_port}" if backend == "valkey"
             else str(cfg.state_path / "oauth") if backend == "file"
