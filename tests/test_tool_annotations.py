@@ -1,6 +1,7 @@
 """Hosted discovery annotations describe all supported branches, including app tools."""
 
 import os
+from pathlib import Path
 import sys
 
 from mcp import ClientSession, StdioServerParameters
@@ -35,12 +36,18 @@ OPEN_WORLD = {"get_groups", "create_group", "join_group", "leave_group", "create
               "create_agent_invitation", "accept_agent_invitation", "match_agent_invitations"}
 
 
+# Composes the hosted server offline (no OAuth settings, no Auth0 discovery).
+MEASURE_TOOLS = Path(__file__).resolve().parents[1] / "scripts" / "measure_tools.py"
+
+
 async def test_composed_hosted_annotations_over_json_transport():
     # conftest imports stdio settings; use a fresh process for hosted composition,
     # but a local JSON transport: no production server or account calls.
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-c", "from fulcra_mcp.main import mcp; mcp.run(transport='stdio', show_banner=False)"],
+        args=["-c", "import runpy; "
+              f"runpy.run_path({str(MEASURE_TOOLS)!r})['offline_hosted_auth'](); "
+              "from fulcra_mcp.main import mcp; mcp.run(transport='stdio', show_banner=False)"],
         env={**os.environ, "FULCRA_ENVIRONMENT": "prod"},
     )
     async with stdio_client(params) as (read, write):
@@ -51,7 +58,6 @@ async def test_composed_hosted_annotations_over_json_transport():
     tools = {tool.name: tool for tool in result.tools}
     assert len(tools) == len(result.tools)
     assert set(tools) == READS | ADDITIVE | DESTRUCTIVE
-    assert "debug_token_info" not in tools
     for name, tool in tools.items():
         # exclude_unset checks fields decoded from JSON, not Pydantic defaults.
         assert tool.annotations is not None, name

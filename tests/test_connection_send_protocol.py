@@ -1,22 +1,20 @@
 """Exercise the same HTTP/OAuth server as production, with synthetic clients."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from unittest.mock import create_autospec
 
 import pytest
 
 from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
 
 from fulcra_mcp import credentials, tools
-from fulcra_mcp.main import oauth_provider
 from fulcra_mcp.settings import settings
 from test_stateless import INITIALIZE, mcp_client
 from test_direct_connection_send import ARGS, ENV, GRANT, OUTBOX, PEER
 
 
 @pytest.mark.parametrize('kind', ['message', 'ack'])
-async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, kind):
+async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, authorize, kind):
     target = dict(id='00000000-0000-4000-8000-000000000020', kind='message',
                   start_time=datetime.now(timezone.utc).isoformat(), topic='chat')
     args, expected = ARGS.copy(), ENV.copy()
@@ -45,15 +43,11 @@ async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, kind
         clients[owner] = fake
     monkeypatch.setattr(tools.records, 'get_records', lambda api, entry, *args:
                         [target] if entry['id'] == incoming else list(saved[api.get_fulcra_userid()]))
-    creds = {owner: FulcraCredentials(access_token=owner, access_token_expiration=datetime.now() + timedelta(hours=1)) for owner in owners}
     monkeypatch.setattr(settings, 'fulcra_environment', 'test')
-    monkeypatch.setattr(credentials, 'GrantFulcraAPI', lambda grant_id, **kwargs: clients[kwargs['credentials'].access_token])
-    monkeypatch.setattr(oauth_provider, 'credentials_for_token', lambda token: (token, creds[token]) if token in creds else None)
-    import time
-    from mcp.server.auth.provider import AccessToken
-    from fulcra_mcp.provider import OIDC_SCOPES
+    # Each owner's MCP token stands for an Auth0 token of the same name.
+    monkeypatch.setattr(credentials, '_hosted_api', lambda access_token, expires_at: clients[access_token])
     for owner in owners:
-        monkeypatch.setitem(oauth_provider.tokens, owner, AccessToken(token=owner, client_id='synthetic', scopes=OIDC_SCOPES, expires_at=int(time.time()) + 3600))
+        authorize(owner, upstream=owner)
     async with mcp_client(tmp_path) as http:
         async def rpc(token):
             response = await http.post('/mcp', headers={'Authorization': 'Bearer ' + token}, json={'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'send_agent_contact_message', 'arguments': args}})
