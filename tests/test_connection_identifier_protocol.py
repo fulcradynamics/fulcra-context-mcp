@@ -1,13 +1,10 @@
 """Real HTTP MCP auth boundary, synthetic backend only (no live accounts)."""
 import json
-from datetime import datetime, timedelta
 from unittest.mock import create_autospec
 
 from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
 
 from fulcra_mcp import credentials
-from fulcra_mcp.main import oauth_provider
 from fulcra_mcp.settings import settings
 from test_stateless import INITIALIZE, mcp_client
 
@@ -27,10 +24,8 @@ async def test_contact_identifier_http_auth_and_contract(tmp_path, monkeypatch):
         return json.dumps({**entry, 'id': type_id.split('/')[1], 'annotation_type': 'moment',
                            'spec': None, 'measurement_spec': None, 'tags': []})
     fake.fulcra_api.side_effect = transport
-    creds = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
     monkeypatch.setattr(settings, 'fulcra_environment', 'test')
-    monkeypatch.setattr(credentials, 'GrantFulcraAPI', lambda grant_id, **kwargs: fake)
-    monkeypatch.setattr(oauth_provider, 'credentials_for_token', lambda token: ('synthetic', creds) if token == 'mcp_test' else None)
+    monkeypatch.setattr(credentials, '_hosted_api', lambda access_token, expires_at: fake)
     call = {'name': 'set_contact_identifier', 'arguments': {'data_type': type_id, 'identifier': 'Travel'}}
     async with mcp_client(tmp_path) as http:
         async def rpc(method, params):

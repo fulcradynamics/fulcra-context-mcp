@@ -15,7 +15,6 @@ archive_data_type create_data_type create_group create_share delete_file
  read_file record_data restore_data_type restore_file send_agent_message write_file
 """.split())
 RELEASED_APP_TOOLS = {"start_file_upload", "upload_file_chunk"}
-LOCAL_TOOLS = {"debug_token_info"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -31,13 +30,13 @@ async def discovered_tools():
 
 async def test_released_tool_names_keep_their_visibility():
     model, app = await discovered_tools()
-    assert RELEASED_MODEL_TOOLS | LOCAL_TOOLS <= model
+    assert RELEASED_MODEL_TOOLS <= model
     assert RELEASED_APP_TOOLS <= app
 
 
 async def test_public_summaries_cover_model_additions():
     model, _ = await discovered_tools()
-    added = model - RELEASED_MODEL_TOOLS - LOCAL_TOOLS
+    added = model - RELEASED_MODEL_TOOLS
     assert added  # Do not silently pass after a discovery failure.
     for path in ("README.md", "AGENTS.md"):
         text = (ROOT / path).read_text()
