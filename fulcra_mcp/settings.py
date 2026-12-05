@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     fulcra_oidc_domain: str | None = None
     fulcra_api: str | None = None
 
-    # --- Hosted OAuth (see auth.py) ------------------------------------------
+    # --- Hosted OAuth (see oauth.py) ------------------------------------------
     # Signs the tokens this server issues to MCP clients and, unless
     # oauth_storage_encryption_key is set, keys the encryption of stored OAuth
     # state. Keep it stable: changing it signs every client out.
@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     oauth_storage: Literal["valkey", "file", "memory"] | None = None
     valkey_host: str | None = None
     valkey_port: int = 6379
+    # Sign in to Valkey with the service account's access token from the
+    # metadata server (Memorystore IAM authentication); see valkey_store.py.
+    valkey_iam_auth: bool = False
     # The consent page shown before sending the user to Auth0: on every
     # sign-in, once per client ("remember"), or never.
     oauth_consent: Literal["always", "remember", "never"] = "always"
