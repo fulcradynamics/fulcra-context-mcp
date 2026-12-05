@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     # Sign in to Valkey with the service account's access token from the
     # metadata server (Memorystore IAM authentication); see valkey_store.py.
     valkey_iam_auth: bool = False
+    # TLS to Valkey, on unless turned off (e.g. for a local container).
+    # Memorystore's server certificates come from its own CA: put its PEM
+    # bundle (`gcloud memorystore instances get-certificate-authority`) here,
+    # or the system trust store is used and the handshake fails.
+    valkey_tls: bool = True
+    valkey_ca_cert: SecretStr | None = None
     # The consent page shown before sending the user to Auth0: on every
     # sign-in, once per client ("remember"), or never.
     oauth_consent: Literal["always", "remember", "never"] = "always"
