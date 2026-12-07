@@ -4,6 +4,7 @@ const fields = {
   contact_status: 'Contact status', connection_setup_session: 'Setup conversation',
   standing_invitation_inviter: 'Invitation sender', converted_from_mesh: 'Converted from mesh',
   my_agent: 'My agent',
+  group_conversation: 'Group conversation',
 };
 const whitespace = c => c !== undefined && ' \t\r\n'.includes(c);
 

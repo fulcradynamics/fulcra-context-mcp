@@ -73,6 +73,13 @@ metadata a prerequisite:
   reads the outbox and writes to the inbox, which needs no share; the server accepts
   the user's own ID as the peer only for an unshared own-agent inbox. Ending one
   from the panel is not offered yet.
+- A channel whose description has `Group conversation: "<uuid>"` belongs to that
+  group, and the group is its own contact (`group:<uuid>`), whatever its members.
+  Two groups with the same people stay separate, as does a private contact with any
+  of them, and adding someone never merges groups. Only channels naming the group
+  are read for it. Its members are our channel's audience plus whoever shares the
+  group's channels with us; sends go to our channel's audience only. Channels shared
+  with several people and no group ID keep the older multiparty behavior.
 - Names and contact labels (including legacy `mesh_identifier`) are untrusted display text, never identity. See the [description format](channel-description-format.md).
 
 With several eligible outboxes, the composer initially chooses the one with the

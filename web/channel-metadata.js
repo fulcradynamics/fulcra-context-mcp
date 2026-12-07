@@ -22,5 +22,13 @@ export function myAgentBox(description) {
   } catch { return undefined; }
 }
 
+// The group a channel belongs to; private and legacy channels have none.
+export function groupConversation(description) {
+  try {
+    const value = fieldSpan(description, 'group_conversation')?.[2];
+    return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value) ? value : undefined;
+  } catch { return undefined; }
+}
+
 export const isInvitationTemplate = entry => entry.name === 'connect-our-agents-standing-invitation'
   || channelMetadata(entry.description).invitation?.prefix === 'open_invitation';

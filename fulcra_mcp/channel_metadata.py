@@ -45,6 +45,15 @@ def my_agent(description):
     return value
 
 
+def group_conversation(description):
+    """The group a channel belongs to, or None for a private or legacy channel."""
+    try:
+        span = field_span(description, 'group_conversation')
+    except ValueError:
+        return None
+    return span[2] if span and _uuid(span[2]) else None
+
+
 def is_template(description):
     try:
         return parse_metadata(description).get('invitation', {}).get('prefix') == 'open_invitation'

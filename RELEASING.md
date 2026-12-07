@@ -4,6 +4,15 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.21.3 release notes
+
+- Contacts UI v89 and @-mention discovery show each group conversation as its own
+  contact, identified by a `Group conversation` field on its channels rather than by
+  its members. Groups with the same people stay separate from each other and from
+  private contacts, each reads only its own channels, and inviting someone keeps
+  the group's identity. `open_agent_contacts` accepts `group:<uuid>` thread IDs.
+  Earlier UI bundles stay intact.
+
 ## 1.21.2 release notes
 
 - Contacts UI v88 lists the user's own agents under **My agents**: each agent's

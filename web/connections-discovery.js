@@ -1,7 +1,7 @@
 import { parseContactIdentifier, threadIdentifier } from './contact-identifier.js';
 import { CONNECTION_PREFIXES, LEGACY_OUTBOX_PATTERN } from './connection-compatibility.js';
 import { fieldSpan } from './description-fields.js';
-import { channelMetadata, isInvitationTemplate, myAgentBox } from './channel-metadata.js';
+import { channelMetadata, groupConversation, isInvitationTemplate, myAgentBox } from './channel-metadata.js';
 import { parseSetupSession } from './setup-session.js';
 import { parseStatus, aggregateStatus } from './contact-status.js';
 
@@ -120,6 +120,8 @@ export async function discoverThreads(app) {
         ...(box.box === 'inbox' ? { direction: 'Outgoing' } : { direction: 'Incoming', association: 'my agent' }) });
       continue;
     }
+    // A group has its own identity, so groups with the same members stay apart.
+    const group = connection ? groupConversation(entry.description) : undefined;
     if (connection) {
       if (!looksLikeConnection(entry) && !matched.has(key)) continue;
       const pairs = owner === own && channelMetadata(entry.description).peers;
@@ -145,14 +147,17 @@ export async function discoverThreads(app) {
       [peer] = recipients;
       // Grant creation is available in list_shares; Event catalog dates are not.
       source.sharedAt = Math.max(0, ...narrow.map(s => Date.parse(s.created_at)).filter(Number.isFinite));
-      if (connection && recipients.length > 1) {
+      if (connection && (group || recipients.length > 1)) {
         source.expectedPeerUserids = recipients;
-        peer = 'connection:' + JSON.stringify([own, ...recipients].sort());
+        peer = group ? 'group:' + group : 'connection:' + JSON.stringify([own, ...recipients].sort());
       }
     } else if (!shares.incoming.some(s => s.sharing_fulcra_userid === owner
       && s.grant_type === 'user' && !s.share_all_data && !s.group_id && !s.time_start && !s.time_end
       && s.data_types?.length === 1 && s.data_types[0] === entry.id)) {
       omitted++; continue;
+    } else if (group) {
+      peer = 'group:' + group;
+      source.association = 'group';
     }
     if (connection) {
       const setupSession = owner === own && parseSetupSession(entry.description);
@@ -162,22 +167,27 @@ export async function discoverThreads(app) {
     }
     const collection = connection ? threads : legacy;
     if (!collection.has(peer)) collection.set(peer, { peer, sources: [], warnings: [] });
-    collection.get(peer).sources.push(source);
-    if (source.expectedPeerUserids) {
-      const thread = collection.get(peer);
-      thread.participants = [own, ...source.expectedPeerUserids].sort().map(id => {
+    const thread = collection.get(peer);
+    thread.sources.push(source);
+    if (group) thread.group = group;
+    if (source.expectedPeerUserids) thread.expectedPeerUserids = source.expectedPeerUserids;
+    if (thread.expectedPeerUserids || group) {
+      // Members are your own audience plus whoever shares this group's channels with you.
+      const members = new Set([own, ...(thread.expectedPeerUserids ?? []),
+        ...thread.sources.filter(s => s.direction === 'Incoming').map(s => s.fulcra_userid)]);
+      thread.participants = [...members].sort().map(id => {
         const names = new Set(shares.incoming.filter(s => s.sharing_fulcra_userid === id)
           .map(s => s.sharing_fulcra_user_name).filter(n => typeof n === 'string' && n.trim()));
         return { id, name: id === own ? 'You' : names.size === 1 ? [...names][0] : id };
       });
-      thread.expectedPeerUserids = source.expectedPeerUserids;
     }
   }
   const warnings = omitted ? [`Discovery warning — ${omitted} own outboxes omitted: no unambiguous narrow direct peer (or self-only).`] : [];
   // Own audience bounds discovery. Incoming grants prove readable owner/type,
   // not association or remote audiences; never follow their outgoing audiences.
   for (const thread of threads.values()) {
-    if (!thread.expectedPeerUserids) continue;
+    // A group's channels name it; only legacy multiparty threads borrow members' channels.
+    if (!thread.expectedPeerUserids || thread.group) continue;
     for (const member of thread.expectedPeerUserids) {
       for (const source of threads.get(member)?.sources ?? []) {
         if (source.direction === 'Incoming') thread.sources.push({ ...source, association: 'unverified' });
@@ -201,7 +211,8 @@ export async function discoverThreads(app) {
       .map(s => s.sharing_fulcra_user_name));
     if (names.size === 1) thread.accountName = [...names][0];
     thread.warnings.push(...warnings);
-    if (thread.participants) thread.warnings.push('Own audience only. Incoming channels may have saved matches; remote audiences are not verified. Select which incoming channels to read below. Matching names are not proof.');
+    if (thread.group) thread.warnings.push('Group members are your own audience plus the people sharing this group\'s channels with you. Matching names are not proof.');
+    else if (thread.participants) thread.warnings.push('Own audience only. Incoming channels may have saved matches; remote audiences are not verified. Select which incoming channels to read below. Matching names are not proof.');
     else if (!thread.myAgent && thread.sources.some(s => s.direction === 'Incoming')) thread.warnings.push('Incoming channel co-recipients are not disclosed by the service; this is not a verified complete roster.');
     for (const direction of ['Incoming', 'Outgoing']) {
       if (!thread.sources.some(s => s.direction === direction)) thread.warnings.push(`Conversation incomplete — missing ${direction.toLowerCase()} channel for this peer.`);
