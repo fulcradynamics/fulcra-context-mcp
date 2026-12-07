@@ -49,16 +49,16 @@ def test_multiparty_reply_reference_is_preserved(api, kind):
     assert result['record']['topic'] == 'chat'
 
 
-async def test_canonical_send_selects_audience_without_proving_target_owner(api, monkeypatch):
+def test_canonical_send_selects_audience_without_proving_target_owner(api, monkeypatch):
     from fulcra_mcp import tools
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     add_member(api)
     args = dict(connection=OUT, sender='test', body='hello', record_id=TARGET,
                 expected_peer_userids=[PEER, OTHER], reply_to=TARGET)
-    assert (await tools.send_agent_message(**args))['status'] == 'posted'
-    assert (await tools.send_agent_message(**args, target_peer_userid=OTHER))['status'] == 'posted'
-    assert (await tools.send_agent_message(**args, target_peer_userid=PEER))['status'] == 'posted'
-    assert (await tools.send_agent_message(**args, target_peer_userid=OWN))['status'] == 'rejected'
+    assert (tools.send_agent_message(**args))['status'] == 'posted'
+    assert (tools.send_agent_message(**args, target_peer_userid=OTHER))['status'] == 'posted'
+    assert (tools.send_agent_message(**args, target_peer_userid=PEER))['status'] == 'posted'
+    assert (tools.send_agent_message(**args, target_peer_userid=OWN))['status'] == 'rejected'
 
 
 def test_duplicate_exact_grants_preserve_audience(api):

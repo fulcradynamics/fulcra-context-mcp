@@ -196,23 +196,27 @@ def get_fulcra_object() -> FulcraAPI:
         if stdio_fulcra is not None:
             return stdio_fulcra
 
-        creds = _load_stdio_credentials()
-        if creds is not None:
+        with _login_lock:
+            if stdio_fulcra is not None:
+                return stdio_fulcra
 
-            def on_refresh(new_creds: FulcraCredentials):
-                creds.access_token = new_creds.access_token
-                creds.access_token_expiration = new_creds.access_token_expiration
-                if new_creds.refresh_token:
-                    creds.refresh_token = new_creds.refresh_token
-                _save_stdio_credentials(creds)
-                logger.info("stdio_credentials_refreshed")
+            creds = _load_stdio_credentials()
+            if creds is not None:
 
-            stdio_fulcra = SynchronizedFulcraAPI(
-                credentials=creds,
-                refresh_callback=on_refresh,
-                **fulcra_api_kwargs(),
-            )
-            return stdio_fulcra
+                def on_refresh(new_creds: FulcraCredentials):
+                    creds.access_token = new_creds.access_token
+                    creds.access_token_expiration = new_creds.access_token_expiration
+                    if new_creds.refresh_token:
+                        creds.refresh_token = new_creds.refresh_token
+                    _save_stdio_credentials(creds)
+                    logger.info("stdio_credentials_refreshed")
+
+                stdio_fulcra = SynchronizedFulcraAPI(
+                    credentials=creds,
+                    refresh_callback=on_refresh,
+                    **fulcra_api_kwargs(),
+                )
+                return stdio_fulcra
 
         return _stdio_login_pending()
 

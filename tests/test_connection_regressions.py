@@ -10,7 +10,7 @@ from test_connection_send import API, OWN, PEER, OUT, MID
 
 
 @pytest.mark.parametrize('stop', ['revoked', 'account', 'denied'])
-async def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
+def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
     api = API()
     writes = []
     def write(*args):
@@ -28,7 +28,7 @@ async def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypat
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0)
     monkeypatch.setattr(connection.records, 'get_records', lambda *a, **kw: [])
-    result = await tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
+    result = tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
     assert result['status'] == 'uncertain'
     assert len(writes) == 1
     assert result.get('retryable') is False
@@ -67,18 +67,18 @@ def test_mentions_semantic_schema(change):
 
 
 @pytest.mark.parametrize('required', [True, False])
-async def test_mentions_exact_schema_keeps_requiredness(monkeypatch, required):
+def test_mentions_exact_schema_keeps_requiredness(monkeypatch, required):
     entry = dict(id=OUT, name='Connection', fulcra_userid=PEER, description='connect-agents-with-anyone channel')
     exact = projected(CHANNEL_FIELDS)
     if not required:
         exact.pop('required_fields')
-    async def get_catalog(**kw):
+    def get_catalog(**kw):
         return 'Available data types, grouped by compatible tool: ' + json.dumps(catalog(
             entry | exact if kw else entry))
-    async def get_shares(**kw): return 'Shares: ' + json.dumps(shares())
+    def get_shares(**kw): return 'Shares: ' + json.dumps(shares())
     monkeypatch.setattr(mentions, 'get_data_catalog', get_catalog)
     monkeypatch.setattr(mentions, 'list_shares', get_shares)
-    assert list(await mentions._discover_threads()) == ([PEER] if required else [])
+    assert list(mentions._discover_threads()) == ([PEER] if required else [])
 
 
 def test_shared_schema_and_fixture_match_real_sdk_catalog_projection():

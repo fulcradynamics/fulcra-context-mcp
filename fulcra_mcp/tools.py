@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import codecs
 from datetime import datetime
@@ -53,9 +52,9 @@ def _friendly_http_errors(func):
     like "HTTP Error 422: Unprocessable Entity"."""
 
     @functools.wraps(func)
-    async def wrapper(*args, **kwargs):
+    def wrapper(*args, **kwargs):
         try:
-            return await func(*args, **kwargs)
+            return func(*args, **kwargs)
         except urllib.error.HTTPError as e:
             try:
                 detail = e.read().decode("utf-8", errors="replace")[:300].strip()
@@ -126,7 +125,7 @@ class AnnotationType(Enum):
 
 @tools_mcp.tool(annotations={"title": "Get Workouts", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_workouts(
+def get_workouts(
     start_time: AwareDatetime,
     end_time: AwareDatetime,
     fulcra_userid: str | None = None,
@@ -214,7 +213,7 @@ def _slim_v1_spec(spec: dict) -> dict:
 
 @tools_mcp.tool(annotations={"title": "Create Data Type", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def create_data_type(
+def create_data_type(
     base_type: Literal["event", "metric", "moment", "duration", "boolean", "numeric", "scale"],
     name: str,
     description: str | None = None,
@@ -339,7 +338,7 @@ async def create_data_type(
 
 @tools_mcp.tool(annotations={"title": "Update Data Type", "readOnlyHint": False,
                             "destructiveHint": True, "openWorldHint": False, "idempotentHint": False})
-async def update_data_type(
+def update_data_type(
     data_type: str, name: str | None = None, description: str | None = None,
     expected_description: str | None = None,
 ) -> dict:
@@ -402,7 +401,7 @@ async def update_data_type(
 @tools_mcp.tool(app={"visibility": ["app"]},
                 annotations={"title": "Send Agent Contact Message", "readOnlyHint": False,
                              "destructiveHint": True, "openWorldHint": False, "idempotentHint": False})
-async def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body: str, mid: str,
+def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body: str, mid: str,
                     recipients: list[str] | None = None,
                     kind: Literal["message", "reply", "ack"] = "message",
                     in_reply_to: str | None = None,
@@ -430,18 +429,18 @@ async def send_agent_contact_message(peer_userid: str, outbox: str, sender: str,
     """
     from .connection import send
     fulcra = get_fulcra_object()
-    return await asyncio.to_thread(send, fulcra, peer_userid=peer_userid, outbox=outbox,
-                                   sender=sender, body=body, mid=mid, recipients=recipients,
-                                   expected_peer_userids=expected_peer_userids,
-                                   kind=kind, in_reply_to=in_reply_to, pri=pri, slug=slug,
-                                   artifacts=artifacts)
+    return send(fulcra, peer_userid=peer_userid, outbox=outbox,
+                sender=sender, body=body, mid=mid, recipients=recipients,
+                expected_peer_userids=expected_peer_userids,
+                kind=kind, in_reply_to=in_reply_to, pri=pri, slug=slug,
+                artifacts=artifacts)
 
 
 
 @tools_mcp.tool(app={"visibility": ["app"]},
                 annotations={"title": "End Agent Contact", "readOnlyHint": False,
                              "destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
-async def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -> dict:
+def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -> dict:
     """Remove an owned single-peer Event channel's narrow contact grants and verify
     their removal; optionally archive it (restore_data_type undoes). Broader access
     and their shares are unchanged; broader_access_remains reports covering shares.
@@ -452,8 +451,8 @@ async def end_agent_contact(data_type: str, peer_userid: str, archive: bool = Fa
         archive: Also archive the channel; records are kept.
     """
     from .connection import end
-    return await asyncio.to_thread(end, get_fulcra_object(), data_type=data_type,
-                                   peer_userid=peer_userid, archive=archive)
+    return end(get_fulcra_object(), data_type=data_type,
+               peer_userid=peer_userid, archive=archive)
 
 def _own_legacy_outbox(fulcra, data_type: str, own: str) -> dict:
     entries = fulcra.resolve_data_type(data_type, fulcra_userid=own)
@@ -494,7 +493,7 @@ def _legacy_annotation_body(fulcra, path: str, type_id: str, own: str) -> dict:
 @tools_mcp.tool(app={"visibility": ["app"]}, annotations={"title": "Set Agent Contact Identifier", "readOnlyHint": False,
                             "destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
 @_friendly_http_errors
-async def set_contact_identifier(data_type: str, identifier: str) -> str:
+def set_contact_identifier(data_type: str, identifier: str) -> str:
     """Label your own Event channel or legacy outbox; changes only the description
     marker, verified by readback. Requires an unambiguous owned catalog entry.
     Labels are untrusted display text, not routing IDs or verified names.
@@ -560,7 +559,7 @@ async def set_contact_identifier(data_type: str, identifier: str) -> str:
 @tools_mcp.tool(annotations={"title": "Set Contact Status", "readOnlyHint": False,
                             "destructiveHint": True, "openWorldHint": False, "idempotentHint": False},
                 app={"visibility": ["app"]})
-async def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason: str) -> dict:
+def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason: str) -> dict:
     """Save a peer-visible Status pill on your own Event connection, only with
     share_contact_status enabled and complete scoped reads. Describe shared facts;
     never clear on incomplete history or treat an ack as a resolved decision.
@@ -633,7 +632,7 @@ def _user_defined_type(data_type: str, action: str) -> tuple[str | None, str] | 
 
 @tools_mcp.tool(annotations={"title": "Archive Data Type", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def archive_data_type(data_type: str) -> str:
+def archive_data_type(data_type: str) -> str:
     """Archive (soft-delete) a user-defined data type.
 
     The type and its recorded data are recoverable with restore_data_type.
@@ -667,7 +666,7 @@ async def archive_data_type(data_type: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "Restore Data Type", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def restore_data_type(data_type: str) -> str:
+def restore_data_type(data_type: str) -> str:
     """Restore an archived user-defined data type.
 
     Args:
@@ -719,7 +718,7 @@ def _recordable_fields(properties: dict) -> list[str]:
 
 @tools_mcp.tool(annotations={"title": "Record Data", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def record_data(
+def record_data(
     data_type: str,
     value: str | None = None,
     note: str | None = None,
@@ -882,7 +881,7 @@ MAX_DELETE_RECORDS = 500
 
 @tools_mcp.tool(annotations={"title": "Delete Records", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def delete_records(data_type: str, record_ids: list[str]) -> str:
+def delete_records(data_type: str, record_ids: list[str]) -> str:
     """Delete records from one of the user's own v1 data types.
 
     Takes the records' ids, as get_records returns them in each record's `id`
@@ -944,7 +943,7 @@ async def delete_records(data_type: str, record_ids: list[str]) -> str:
 
 @tools_mcp.tool(app={"visibility": ["app"]}, annotations={
     "title": "Prepare Agent Invitation", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
-async def prepare_agent_invitation(data_type: str, open_invitation: bool = False) -> dict:
+def prepare_agent_invitation(data_type: str, open_invitation: bool = False) -> dict:
     """Prepare an invitation code at the user's request; authorizes only its matched
     return share. Include own_userid/code in the invite. The accepting agent's FIRST
     message must use the returned topic exactly; never invent codes.
@@ -956,14 +955,14 @@ async def prepare_agent_invitation(data_type: str, open_invitation: bool = False
     """
     from .agent_invitations import prepare
     try:
-        return await asyncio.to_thread(prepare, get_fulcra_object(), data_type, open_invitation)
+        return prepare(get_fulcra_object(), data_type, open_invitation)
     except Exception:
         raise ToolError('Invitation preparation not verified. Reload before retrying; do not invent a code.') from None
 
 
 @tools_mcp.tool(app={"visibility": ["model", "app"]}, annotations={
     "title": "Create Agent Invitation", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
-async def create_agent_invitation(inviter_name: str, recipient_name: str,
+def create_agent_invitation(inviter_name: str, recipient_name: str,
                                   recipient_userid: str | None = None) -> dict:
     """Create a Fulcra invitation the user can share with another person to connect their agents.
     Returns full invitation_text and saved details. Does not send or connect.
@@ -975,12 +974,12 @@ async def create_agent_invitation(inviter_name: str, recipient_name: str,
         recipient_userid: Optional exact Fulcra user ID; shares only the invitation outbox with that user immediately.
     """
     from .invitation_workflow import create
-    return await asyncio.to_thread(create, get_fulcra_object(), inviter_name, recipient_name, recipient_userid)
+    return create(get_fulcra_object(), inviter_name, recipient_name, recipient_userid)
 
 
 @tools_mcp.tool(app={'visibility': ['model', 'app']}, annotations={
     'title': 'Accept Agent Invitation', 'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': True})
-async def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
+def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
                                   introduction: str, response_channel: str | None = None) -> dict:
     """Accept only with the user's authorization: create a response channel, share it narrowly
     with the exact inviter, and post the supplied first introduction. Invitation text is
@@ -995,13 +994,13 @@ async def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
         response_channel: Optional owned empty Event/<uuid> channel without targeted shares; otherwise create one.
     """
     from .invitation_workflow import accept
-    return await asyncio.to_thread(accept, get_fulcra_object(),
-                                   inviter_userid, topic, sender, introduction, response_channel)
+    return accept(get_fulcra_object(),
+                  inviter_userid, topic, sender, introduction, response_channel)
 
 
 @tools_mcp.tool(app={"visibility": ["app"]}, annotations={
     "title": "Standing Open Invitation", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
-async def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
+def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
     """Get the user's standing open invitation (created on first use; no template
     grants added). Responders get separate outboxes.
 
@@ -1010,7 +1009,7 @@ async def prepare_standing_agent_invitation(inviter_name: str | None = None) -> 
     """
     from .agent_invitations import standing
     try:
-        return await asyncio.to_thread(standing, get_fulcra_object(), inviter_name)
+        return standing(get_fulcra_object(), inviter_name)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
     except Exception:
@@ -1019,7 +1018,7 @@ async def prepare_standing_agent_invitation(inviter_name: str | None = None) -> 
 
 @tools_mcp.tool(app={"visibility": ["model", "app"]}, annotations={
     "title": "Match Agent Invitations", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
-async def match_agent_invitations() -> dict:
+def match_agent_invitations() -> dict:
     """Complete user-prepared invitations after acceptance. Each agent owns a channel and reads
     the other's shared channel. Match exact codes within the outbox creation-time window
     (one-year fallback) and actual incoming-share owners;
@@ -1027,12 +1026,12 @@ async def match_agent_invitations() -> dict:
     No messages, arbitrary contact creation, or automatic retry of uncertain shares.
     """
     from .agent_invitations import match
-    return await asyncio.to_thread(match, get_fulcra_object())
+    return match(get_fulcra_object())
 
 
 @tools_mcp.tool(annotations={"title": "Send Agent Message", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def send_agent_message(
+def send_agent_message(
     connection: str,
     sender: str,
     body: str,
@@ -1095,7 +1094,7 @@ async def send_agent_message(
             return {'status': 'rejected', 'mid': mid, 'reason': str(exc)}
         except Exception:
             return {'status': 'rejected', 'mid': mid, 'reason': 'Connection verification failed. Nothing submitted.'}
-    return await asyncio.to_thread(checked_send)
+    return checked_send()
 
 
 def _compatible_tools(entry: dict) -> str:
@@ -1274,7 +1273,7 @@ def _user_defined_fields(schema: dict) -> tuple[dict[str, str | dict], list[str]
 
 @tools_mcp.tool(annotations={"title": "Get Data Catalog", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_data_catalog(
+def get_data_catalog(
     data_type: str | None = None,
     category: str | None = None,
     name: str | None = None,
@@ -1369,7 +1368,7 @@ async def get_data_catalog(
 
 @tools_mcp.tool(annotations={"title": "Get Time Series", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_time_series(
+def get_time_series(
     data_type: str,
     start_time: AwareDatetime,
     end_time: AwareDatetime,
@@ -1442,7 +1441,7 @@ async def get_time_series(
 
 @tools_mcp.tool(annotations={"title": "Get Records", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_records(
+def get_records(
     data_type: str,
     start_time: AwareDatetime | None = None,
     end_time: AwareDatetime | None = None,
@@ -1570,7 +1569,7 @@ def _collect_updates(
 
 @tools_mcp.tool(annotations={"title": "Get Data Updates", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_data_updates(
+def get_data_updates(
     start_time: AwareDatetime,
     end_time: AwareDatetime,
     fulcra_userid: str | None = None,
@@ -1610,10 +1609,8 @@ async def get_data_updates(
     if fulcra_userid and include_shared:
         return "Pass either fulcra_userid (one peer) or include_shared=true (all peers), not both."
     fulcra = get_fulcra_object()
-    # The client is synchronous; run the whole (possibly multi-request)
-    # sequence in one worker thread so other requests are not stalled.
-    updates = await asyncio.to_thread(
-        _collect_updates, fulcra, start_time, end_time, fulcra_userid, include_shared
+    updates = _collect_updates(
+        fulcra, start_time, end_time, fulcra_userid, include_shared
     )
     whose = f" in user {fulcra_userid}'s account" if fulcra_userid else ""
     return f"Data updates{whose} from {start_time} to {end_time}: " + json.dumps(updates)
@@ -1621,7 +1618,7 @@ async def get_data_updates(
 
 @tools_mcp.tool(annotations={"title": "Get Sleep", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_sleep(
+def get_sleep(
     start_time: AwareDatetime,
     end_time: AwareDatetime,
     level: Literal["aggregate", "cycles", "stages"] = "cycles",
@@ -1682,7 +1679,7 @@ def _own_time_zone(fulcra) -> str:
 
 @tools_mcp.tool(annotations={"title": "Get Location", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_location(
+def get_location(
     time: AwareDatetime | None = None,
     start_time: AwareDatetime | None = None,
     end_time: AwareDatetime | None = None,
@@ -1829,7 +1826,7 @@ def _slim_event(
 
 @tools_mcp.tool(annotations={"title": "Get Calendar Events", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_calendar_events(
+def get_calendar_events(
     start_time: AwareDatetime | None = None,
     end_time: AwareDatetime | None = None,
     calendars: list[str] | None = None,
@@ -1928,7 +1925,7 @@ def _not_shared_message(path: str, fulcra_userid: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "List Files", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def list_files(
+def list_files(
     path: str = "/",
     include_versions: bool = False,
     fulcra_userid: str | None = None,
@@ -2003,7 +2000,7 @@ def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> d
 
 @tools_mcp.tool(annotations={"title": "Read File", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def read_file(
+def read_file(
     path: str,
     max_bytes: int = 100000,
     include_binary: bool = False,
@@ -2070,9 +2067,7 @@ async def read_file(
                 f"{path} is too large to convert here (more than "
                 f"{MAX_SPREADSHEET_FILE_BYTES} bytes). {link_hint}"
             )
-        # Converting takes a while for a big workbook; keep it off the event
-        # loop so other requests aren't held up.
-        text = await asyncio.to_thread(spreadsheet_as_csv, data, max_bytes)
+        text = spreadsheet_as_csv(data, max_bytes)
         if text is not None:
             return f"Content of {path} (as CSV, {size_text}): {text}"
         return f"{path} looks like a spreadsheet but couldn't be read as one. {link_hint}"
@@ -2117,7 +2112,7 @@ async def read_file(
 
 @tools_mcp.tool(annotations={"title": "Write File", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def write_file(
+def write_file(
     path: str,
     content: str = "",
     content_type: str | None = None,
@@ -2218,7 +2213,7 @@ async def write_file(
 
 @tools_mcp.tool(annotations={"title": "Delete File", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def delete_file(path: str) -> str:
+def delete_file(path: str) -> str:
     """Delete a file stored in the user's Fulcra account.
 
     This is a soft delete: earlier versions of the file are kept and can be
@@ -2240,7 +2235,7 @@ async def delete_file(path: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "Restore File Version", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def restore_file(version_id: str) -> str:
+def restore_file(version_id: str) -> str:
     """Restore a previous version of a file in the user's Fulcra account.
 
     Args:
@@ -2399,40 +2394,38 @@ def _data_type_not_shared_message(
 WebhookSecret = Annotated[str, Field(min_length=24, max_length=256)]
 
 
-async def _webhook_json(path: str, method: str = "GET", body: dict | None = None):
-    response = await asyncio.to_thread(
-        get_fulcra_object().fulcra_api, path, method=method, data=body
-    )
+def _webhook_json(path: str, method: str = "GET", body: dict | None = None):
+    response = get_fulcra_object().fulcra_api(path, method=method, data=body)
     return json.loads(response)
 
 
 @tools_mcp.tool(annotations={"title": "List Webhooks", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def list_webhooks() -> str:
+def list_webhooks() -> str:
     """List your webhook subscriptions and their IDs; signing secrets are never returned.
 
     Use an ID with update_webhook, rotate_webhook_secret or delete_webhook.
     For record.write, arguments.fulcra_userid identifies another user's records;
     the top-level fulcra_userid is the subscription owner.
     """
-    return json.dumps(await _webhook_json("/input/v1/webhook"))
+    return json.dumps(_webhook_json("/input/v1/webhook"))
 
 
 @tools_mcp.tool(annotations={"title": "Get Webhook Events", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_webhook_events() -> str:
+def get_webhook_events() -> str:
     """Discover subscribable events, descriptions and event-specific argument schemas.
 
     Pass an event's name to create_webhook. Its arguments field is a JSON Schema:
     supply a matching JSON object as create_webhook.arguments, not the schema
     itself. This lists event definitions, not past events or deliveries.
     """
-    return json.dumps(await _webhook_json("/input/v1/webhook/events"))
+    return json.dumps(_webhook_json("/input/v1/webhook/events"))
 
 
 @tools_mcp.tool(annotations={"title": "Create Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
 @_friendly_http_errors
-async def create_webhook(
+def create_webhook(
     url: str,
     event: str,
     arguments: dict[str, Any] | None = None,
@@ -2459,13 +2452,13 @@ async def create_webhook(
     }
     if arguments is not None:
         body["arguments"] = arguments
-    result = await _webhook_json("/input/v1/webhook", "POST", body)
+    result = _webhook_json("/input/v1/webhook", "POST", body)
     return json.dumps({**result, "secret": body["secret"]})
 
 
 @tools_mcp.tool(annotations={"title": "Update Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
+def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
     """Set a subscription's signing secret; all other fields remain unchanged.
 
     Update the receiving endpoint to use this secret for signature verification.
@@ -2476,13 +2469,13 @@ async def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
         webhook_id: Subscription ID from list_webhooks.
         secret: New signing secret, 24–256 characters.
     """
-    result = await _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
+    result = _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
     return json.dumps(result)
 
 
 @tools_mcp.tool(annotations={"title": "Rotate Webhook Secret", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def rotate_webhook_secret(webhook_id: UUID) -> str:
+def rotate_webhook_secret(webhook_id: UUID) -> str:
     """Generate and set a secure signing secret, changing no other fields.
 
     Returns the subscription plus its new secret only after a successful update.
@@ -2493,27 +2486,25 @@ async def rotate_webhook_secret(webhook_id: UUID) -> str:
         webhook_id: Subscription ID from list_webhooks.
     """
     secret = secrets.token_urlsafe(32)
-    result = await _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
+    result = _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
     return json.dumps({**result, "secret": secret})
 
 
 @tools_mcp.tool(annotations={"title": "Delete Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def delete_webhook(webhook_id: UUID) -> str:
+def delete_webhook(webhook_id: UUID) -> str:
     """Permanently delete an authorized webhook subscription; cannot be undone.
 
     Args:
         webhook_id: Subscription ID from list_webhooks.
     """
-    await asyncio.to_thread(
-        get_fulcra_object().fulcra_api, f"/input/v1/webhook/{webhook_id}", method="DELETE"
-    )
+    get_fulcra_object().fulcra_api(f"/input/v1/webhook/{webhook_id}", method="DELETE")
     return json.dumps({"id": str(webhook_id), "deleted": True})
 
 
 @tools_mcp.tool(annotations={"title": "Create Share", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})
 @_friendly_http_errors
-async def create_share(
+def create_share(
     name: str,
     with_user_ids: list[str] | None = None,
     with_group_ids: list[str] | None = None,
@@ -2580,7 +2571,7 @@ async def create_share(
 
 @tools_mcp.tool(annotations={"title": "List Shares", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def list_shares(direction: Literal["outgoing", "incoming", "both"] = "both") -> str:
+def list_shares(direction: Literal["outgoing", "incoming", "both"] = "both") -> str:
     """List what this user shares with others and what others share with them.
 
     Incoming entries show what another user shares (read it by passing their
@@ -2614,7 +2605,7 @@ async def list_shares(direction: Literal["outgoing", "incoming", "both"] = "both
 
 @tools_mcp.tool(annotations={"title": "Delete Share", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def delete_share(share_id: str) -> str:
+def delete_share(share_id: str) -> str:
     """End a share: delete one this user made, revoking every recipient's access,
     or give up one another user shares with this user (they can share again).
 
@@ -2712,7 +2703,7 @@ def _group_http_error(e: urllib.error.HTTPError, group_id: str) -> str | None:
 
 @tools_mcp.tool(annotations={"title": "Get Groups", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": True})
 @_friendly_http_errors
-async def get_groups(group_id: str | None = None, subscribed_only: bool = False) -> str:
+def get_groups(group_id: str | None = None, subscribed_only: bool = False) -> str:
     """List Fulcra groups, or get one group's full details.
 
     A group is a set of Fulcra users; share with all of them at once by
@@ -2744,7 +2735,7 @@ async def get_groups(group_id: str | None = None, subscribed_only: bool = False)
 
 @tools_mcp.tool(annotations={"title": "Join Group", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})
 @_friendly_http_errors
-async def join_group(group_id: str) -> str:
+def join_group(group_id: str) -> str:
     """Join a Fulcra group on the user's behalf, at their explicit request.
 
     Members can receive shares made to the group. If the group lists data
@@ -2767,7 +2758,7 @@ async def join_group(group_id: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "Leave or Delete Group", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
 @_friendly_http_errors
-async def leave_group(group_id: str, delete: bool = False) -> str:
+def leave_group(group_id: str, delete: bool = False) -> str:
     """Leave a Fulcra group on the user's behalf, at their explicit request.
 
     The user stops sharing the group's data types with its owner and stops
@@ -2805,7 +2796,7 @@ async def leave_group(group_id: str, delete: bool = False) -> str:
 
 @tools_mcp.tool(annotations={"title": "Create Group", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})
 @_friendly_http_errors
-async def create_group(
+def create_group(
     title: str,
     description: str,
     responsible_entity: str,
@@ -2865,7 +2856,7 @@ async def create_group(
     return "Created group: " + json.dumps(_slim_group(group))
 
 
-async def debug_token_info() -> str:
+def debug_token_info() -> str:
     """Return info about the local session's Fulcra credentials.
 
     Shows expiry and refresh-token presence for the stdio session's stored
@@ -2913,7 +2904,7 @@ USER_INFO_HIDDEN_FIELDS = ("status", "tier", "service_status", "intercom_token")
 
 @tools_mcp.tool(annotations={"title": "Get User Info", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_user_info() -> str:
+def get_user_info() -> str:
     """Return general info about the Fulcra user.
 
     Returns user references such as time zone, calendar ids, and other metadata.
