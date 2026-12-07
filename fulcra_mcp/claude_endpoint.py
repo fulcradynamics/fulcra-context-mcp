@@ -86,7 +86,7 @@ class DirectoryMetadata(Transform):
 def create_claude_server():
     """Standard tools without the contact-panel gate: hosted HTTP is stateless, so
     the gate can't see Claude's MCP Apps support and would hide the panels."""
-    server = _create_server(INSTRUCTIONS, FastMCPProvider(tools.tools_mcp))
+    server = _create_server(INSTRUCTIONS, FastMCPProvider(tools.tools_mcp), "claude")
     server.add_middleware(InvitationsFirst())
     server.add_transform(Visibility(False, names=CLAUDE_HIDDEN_TOOLS))
     server.add_transform(DirectoryMetadata())

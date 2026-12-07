@@ -115,7 +115,7 @@ def test_old_reply_target_and_artifact_validation(api):
 
 @pytest.mark.parametrize('tool', ['send_agent_contact_message', 'send_agent_message'])
 @pytest.mark.parametrize('kind', ['reply', 'ack'])
-async def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind):
+def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind):
     from fulcra_mcp import tools
     def forbidden(*args, **kwargs):
         raise AssertionError('No peer lookup is needed to send')
@@ -133,12 +133,12 @@ async def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind)
         args.update(peer_userid=PEER, outbox=OUT, mid=MID, kind=kind, in_reply_to=target)
     else:
         args.update(connection=OUT, record_id=MID, **{('reply_to' if kind == 'reply' else 'ack'): target})
-    result = await getattr(tools, tool)(**args)
+    result = getattr(tools, tool)(**args)
     assert result['status'] == 'posted'
     assert result['record']['in_reply_to'] == target
 
 
-async def test_event_identifier_preserves_conversion_provenance(api, monkeypatch):
+def test_event_identifier_preserves_conversion_provenance(api, monkeypatch):
     import json
     from fulcra_mcp import tools
     description = 'connect-agents-with-anyone channel\nconverted_from_mesh: []\n[mesh_identifier: "Old"]'
@@ -150,7 +150,7 @@ async def test_event_identifier_preserves_conversion_provenance(api, monkeypatch
         entry.update(values)
     api.update_data_type = update
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
-    result = json.loads(await tools.set_contact_identifier(OUT, 'New'))
+    result = json.loads(tools.set_contact_identifier(OUT, 'New'))
     assert result['verified'] and result['changed']
     assert len(updates) == 1
     assert entry['description'] == description.replace('[mesh_identifier: "Old"]', 'Contact label: "New"')
@@ -215,7 +215,7 @@ def test_unconfirmed_or_rejected_send_preserves_status(api, failure):
 
 
 @pytest.mark.parametrize('tool', ['send_agent_contact_message', 'send_agent_message'])
-async def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, monkeypatch, tool):
+def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, monkeypatch, tool):
     from fulcra_mcp import tools
     _with_status(api, False)
     api.description += '\n[mesh_identifier: "Alex"]'
@@ -225,6 +225,6 @@ async def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(
         args.update(peer_userid=PEER, outbox=OUT, mid=MID)
     else:
         args.update(connection=OUT, record_id=MID)
-    result = await getattr(tools, tool)(**args)
+    result = getattr(tools, tool)(**args)
     assert result['status'] == 'posted' and result['status_cleared'] is True
     assert api.description == 'connect-agents-with-anyone channel\n\n[mesh_identifier: "Alex"]'
