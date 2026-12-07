@@ -219,7 +219,7 @@ class WebhookEvents(ServerExtension):
                 "secret": secret,
                 "delivery_format": "mcp",
                 "expires_at": expires.isoformat(),
-                "verify_callback": True,
+                "callback_verification": "mcp_events",
             },
         )
         return result(

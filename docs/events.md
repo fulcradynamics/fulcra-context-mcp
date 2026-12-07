@@ -28,9 +28,10 @@ This initial adapter does not claim complete extension conformance.
 `delivery: {mode: "webhook", url, secret}`. Require HTTPS without URL credentials
 or fragments, and a `whsec_` secret encoding 24–64 bytes. The backend checks
 filters and data access and verifies a signed, single-use challenge **before**
-persisting an active subscription. The adapter requires the webhook catalog's
-`callback_verification: true`; an older backend fails closed without creating a
-subscription.
+persisting an active subscription. It selects `callback_verification: "mcp_events"`
+on creation; ordinary API clients default to `"none"`. The adapter requires the
+webhook catalog's `callback_verification: true`; an older backend fails closed
+without creating a subscription.
 
 Subscriptions, signing keys, expiry, canonical identity and delivery retries
 remain in input-service. The response uses its actual ID and expiry, not local

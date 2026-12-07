@@ -173,7 +173,10 @@ async def test_subscribe_uses_backend_verification_and_persistent_expiry(
     assert subscribed["id"] == "11111111-1111-4111-8111-111111111111"
     assert subscribed["refreshBefore"] == saved["expires_at"]
     assert subscribed["cursor"] is None and subscribed["truncated"] is False
-    assert saved["verify_callback"] is True and saved["delivery_format"] == "mcp"
+    assert (
+        saved["callback_verification"] == "mcp_events"
+        and saved["delivery_format"] == "mcp"
+    )
     assert saved["arguments"] == {"data_types": ["Event/example"]}
     assert saved["secret"] == secret and secret not in json.dumps(subscribed)
 
