@@ -11,6 +11,7 @@ from fulcra_api.core import FulcraAPI
 from fulcra_api.credentials import FulcraCredentials
 from mcp.server.auth.middleware.auth_context import get_access_token
 
+from . import auth0_mcp
 from .provider import aware, oauth_provider
 from .settings import settings
 from .user_agent import fulcra_api_kwargs
@@ -223,6 +224,8 @@ def get_fulcra_object() -> FulcraAPI:
     mcp_access_token = get_access_token()
     if not mcp_access_token:
         raise ToolError(NOT_CONNECTED)
+    if auth0_mcp.enabled():
+        return auth0_mcp.PassThroughFulcraAPI(mcp_access_token)
     resolved = oauth_provider.credentials_for_token(mcp_access_token.token)
     if resolved is None:
         # The MCP token is valid but was issued without Fulcra credentials
@@ -243,8 +246,33 @@ def current_grant_id() -> str | None:
     token = get_access_token()
     if not token:
         return None
+    if auth0_mcp.enabled():
+        return _auth0_grant(token)
     resolved = oauth_provider.credentials_for_token(token.token)
     return resolved[0] if resolved else None
+
+
+def _auth0_grant(token) -> str | None:
+    """Save the MCP token as a grant for this Auth0 user, so a file link (which
+    carries a grant id, not a token) can act for them until the token expires.
+    There is no refresh token, so after that the link reports the sign-in as
+    ended."""
+    sub = (getattr(token, "claims", None) or {}).get("sub")
+    if not sub:
+        return None
+    grant_id = auth0_mcp.grant_id_for(sub)
+    fresh = auth0_mcp.credentials_for(token)
+    with oauth_provider.grant_lock(grant_id):
+        held = oauth_provider.grant_credentials.get(grant_id)
+        if held is None:
+            oauth_provider.grant_credentials[grant_id] = fresh
+        elif held.access_token != fresh.access_token:
+            held.access_token = fresh.access_token
+            held.access_token_expiration = fresh.access_token_expiration
+        else:
+            return grant_id
+        oauth_provider.save_grant(grant_id)
+    return grant_id
 
 
 class GrantFulcraAPI(FulcraAPI):

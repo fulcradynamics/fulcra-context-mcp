@@ -15,7 +15,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 
-from . import file_transfer, server_info
+from . import auth0_mcp, file_transfer, server_info
 from .claude_endpoint import CLAUDE_MCP_PATH, create_claude_server
 from .credentials import fulcra_for_grant
 from .endpoint import create_server
@@ -155,13 +155,19 @@ async def server_card_preflight() -> Response:
 # document with the matching identifier.
 MCP_MOUNTS = ("/mcp", "/MCP", OPENAI_MCP_PATH, CLAUDE_MCP_PATH, HERMES_MCP_PATH)
 MCP_RESOURCE_PATHS = tuple(path for mount in MCP_MOUNTS for path in (mount, mount + "/"))
-for _path in MCP_RESOURCE_PATHS:
-    for _route in create_protected_resource_routes(
-        resource_url=AnyHttpUrl(f"{str(oauth_provider.base_url).rstrip('/')}{_path}"),
-        authorization_servers=[oauth_provider.issuer_url],
-        scopes_supported=oauth_provider.client_registration_options.valid_scopes,
-    ):
-        app.router.routes.append(_route)
+
+# With AUTH_MODE=auth0_mcp the whole host is one resource (one Auth0 API): only
+# the root document is served (by Auth0MCPProvider), declaring the origin, and
+# every 401 points at it. Clients accept a resource that is a path prefix of the
+# URL they connected to, and request a token for it.
+if not auth0_mcp.enabled():
+    for _path in MCP_RESOURCE_PATHS:
+        for _route in create_protected_resource_routes(
+            resource_url=AnyHttpUrl(f"{str(oauth_provider.base_url).rstrip('/')}{_path}"),
+            authorization_servers=[oauth_provider.issuer_url],
+            scopes_supported=oauth_provider.client_registration_options.valid_scopes,
+        ):
+            app.router.routes.append(_route)
 
 
 @app.get("/files/download/{token}")
@@ -469,7 +475,8 @@ class MCPErrorLoggingMiddleware:
 
 app.add_middleware(OpenAIWorkaroundMiddleware)
 app.add_middleware(MCPErrorLoggingMiddleware)
-app.add_middleware(PathFormChallengeMiddleware)
+if not auth0_mcp.enabled():
+    app.add_middleware(PathFormChallengeMiddleware)
 app.add_middleware(PublicOriginMiddleware, advertised_origin=str(oauth_provider.base_url))
 # Added last, so it is outermost and every line logged for a request carries
 # its trace. Only JSON logs reach Cloud Logging as structured entries.

@@ -21,6 +21,17 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     fulcra_oidc_domain: str | None = None
     fulcra_api: str | None = None
+    # Hosted auth. "fulcra": this server is its own OAuth authorization server
+    # and proxies the Auth0 login (provider.py). "auth0_mcp": Auth0 is the
+    # authorization server (Auth for MCP: DCR/CIMD); this server verifies its
+    # JWTs and passes them to the Fulcra API unchanged (auth0_mcp.py).
+    auth_mode: Literal["fulcra", "auth0_mcp"] = "fulcra"
+    # Defaults to https://<fulcra_oidc_domain>/.well-known/openid-configuration.
+    auth0_config_url: str | None = None
+    # Accepted `aud` values of MCP access tokens (Auth0 API identifiers).
+    # Defaults to OIDC_SERVER_URL with a trailing slash: the whole host is one
+    # resource. The Fulcra API gateway must accept the same values.
+    auth0_mcp_audiences: list[str] | None = None
     log_format: Literal["console", "json"] = "console"
     # Project for Cloud Logging trace correlation (see trace_context.py). With
     # json logs and no value set, it is read from the metadata server.

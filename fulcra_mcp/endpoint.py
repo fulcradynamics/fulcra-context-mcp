@@ -7,7 +7,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers import FastMCPProvider
 from fastmcp.tools import ToolResult
 
-from . import server_info, tools
+from . import auth0_mcp, server_info, tools
 from .apps import app_mcp
 from .fulcra_settings import settings_mcp
 from .mentions import mentions_mcp
@@ -35,7 +35,7 @@ def _create_server(instructions, tool_provider, endpoint: str) -> FastMCP:
         website_url=server_info.website_url(),
         icons=server_info.icons(),
         instructions=instructions,
-        auth=oauth_provider,
+        auth=auth0_mcp.auth_provider() if auth0_mcp.enabled() else oauth_provider,
         experimental_capabilities={
             "openai/mentions": {"searchTool": "search_agent_contacts"},
             "openai/settings": {"readTool": "get_fulcra_settings", "updateTool": "update_fulcra_settings"},
