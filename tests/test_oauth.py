@@ -6,6 +6,7 @@ faked, since it would need a real Auth0 token; the tests below that build their
 own provider use the proxy's real stores instead.
 """
 
+import json
 import re
 import time
 import urllib.parse
@@ -15,6 +16,7 @@ import pytest
 from fastmcp.server.auth.oauth_proxy.models import JTIMapping, UpstreamTokenSet
 from mcp.server.auth.provider import AuthorizationParams, AuthorizeError
 from mcp.shared.auth import OAuthClientInformationFull
+from starlette.applications import Starlette
 
 from conftest import make_test_provider
 from fulcra_mcp import file_transfer, oauth
@@ -327,3 +329,119 @@ def test_a_hosted_server_refuses_to_start_without_its_settings(tmp_path):
 
 def test_a_stdio_server_has_no_oauth_provider(tmp_path):
     assert oauth.build_oauth_provider(hosted_settings(tmp_path, fulcra_environment="stdio")) is None
+
+
+# --- client registrations: plain files in state_path, as the old provider kept them
+
+
+LEGACY_CLIENT_ID = "25acda85-c191-4289-aceb-f9e1c0c455d0"
+LEGACY_REDIRECT = "https://chatgpt.com/connector/oauth/abc123"
+
+
+def legacy_client_record() -> dict:
+    """A registration exactly as the previous provider wrote it (prod shape,
+    secret replaced)."""
+    return {
+        "redirect_uris": [LEGACY_REDIRECT],
+        "token_endpoint_auth_method": "client_secret_post",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "scope": "openid profile name email",
+        "client_name": "ChatGPT",
+        "client_uri": None, "logo_uri": None, "contacts": None, "tos_uri": None,
+        "policy_uri": None, "jwks_uri": None, "jwks": None, "software_id": None,
+        "software_version": None,
+        "client_id": LEGACY_CLIENT_ID,
+        "client_secret": "legacy-secret",
+        "client_id_issued_at": 1793129469,
+        "client_secret_expires_at": None,
+        "issuer": None,
+    }
+
+
+@pytest.fixture
+def file_proxy(tmp_path):
+    """A provider keeping state on disk under tmp_path, with one client
+    registered by the previous provider."""
+    (tmp_path / f"{LEGACY_CLIENT_ID}.json").write_text(json.dumps(legacy_client_record()))
+    proxy = make_test_provider(ORIGIN, oauth_consent="never", oauth_storage="file", state_path=tmp_path)
+    proxy.set_mcp_path("/")
+    return proxy
+
+
+async def test_a_client_registered_by_the_old_provider_is_found(file_proxy):
+    client = await file_proxy.get_client(LEGACY_CLIENT_ID)
+
+    assert client is not None
+    assert client.client_name == "ChatGPT"
+    assert [str(u) for u in client.redirect_uris] == [LEGACY_REDIRECT]
+    assert client.scope == "openid profile name email"
+    assert client.token_endpoint_auth_method == "client_secret_post"
+
+
+async def test_a_client_registered_by_the_old_provider_can_sign_in(file_proxy):
+    client = await file_proxy.get_client(LEGACY_CLIENT_ID)
+    params = authorize_params().model_copy(update={"redirect_uri": LEGACY_REDIRECT})
+
+    url = await file_proxy.authorize(client, params)
+
+    assert url.startswith("https://auth.example/authorize?")
+
+
+@pytest.mark.parametrize(("secret", "error"), [
+    ("legacy-secret", "invalid_grant"),  # client accepted; only the made-up code is refused
+    ("wrong-secret", "invalid_client"),
+])
+async def test_a_client_registered_by_the_old_provider_authenticates_with_its_secret(file_proxy, secret, error):
+    token_app = Starlette(routes=file_proxy.get_routes(mcp_path="/"))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=token_app), base_url=ORIGIN) as client:
+        response = await client.post("/token", data={
+            "grant_type": "authorization_code",
+            "code": "no-such-code",
+            "redirect_uri": LEGACY_REDIRECT,
+            "code_verifier": "x" * 43,
+            "client_id": LEGACY_CLIENT_ID,
+            "client_secret": secret,
+        })
+
+    assert response.json()["error"] == error
+
+
+async def test_a_new_registration_is_a_plain_file_the_old_provider_could_read(file_proxy, tmp_path):
+    await file_proxy.register_client(OAuthClientInformationFull(
+        client_id="new-client",
+        redirect_uris=["https://client.example/cb"],
+        client_name="New",
+    ))
+
+    raw = (tmp_path / "new-client.json").read_text()
+    record = OAuthClientInformationFull.model_validate_json(raw)
+    assert record.client_name == "New"
+    assert [str(u) for u in record.redirect_uris] == ["https://client.example/cb"]
+    # Only the standard client record: nothing of FastMCP's own.
+    assert set(json.loads(raw)) <= set(OAuthClientInformationFull.model_fields)
+    # Not in the encrypted store as well.
+    assert not any(b"new-client" in p.read_bytes() for p in (tmp_path / "oauth").rglob("*") if p.is_file())
+    # And the proxy finds it again.
+    assert (await file_proxy.get_client("new-client")).client_name == "New"
+
+
+async def test_other_oauth_state_stays_encrypted_beside_client_files(tmp_path):
+    storage = oauth.build_client_storage(hosted_settings(tmp_path))
+
+    await storage.put(key="k", value={"refresh_token": "auth0-secret"}, collection="mcp-upstream-tokens")
+
+    assert not (tmp_path / "k.json").exists()
+    on_disk = b"".join(p.read_bytes() for p in (tmp_path / "oauth").rglob("*") if p.is_file())
+    assert on_disk and b"auth0-secret" not in on_disk
+
+
+@pytest.mark.parametrize("client_id", ["../escape", ".hidden", "a/b", "https://example.com/client.json", ""])
+async def test_a_client_id_that_is_not_a_plain_file_name_is_never_a_path(file_proxy, tmp_path, client_id):
+    (tmp_path.parent / "escape.json").write_text(json.dumps(legacy_client_record()))
+
+    assert await file_proxy._client_store.get(key=client_id) is None
+    with pytest.raises(ValueError):
+        await file_proxy.register_client(OAuthClientInformationFull(
+            client_id=client_id, redirect_uris=["https://client.example/cb"],
+        ))
