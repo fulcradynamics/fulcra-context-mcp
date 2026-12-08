@@ -186,11 +186,7 @@ class WebhookEvents(ServerExtension):
             raise MCPError(
                 code=-32023, message="Unknown event.", data={"kind": "event"}
             )
-        if event.get("callback_verification") is not True:
-            raise MCPError(
-                code=-32026,
-                message="Webhook backend must support callback verification before subscribing.",
-            )
+
         try:
             jsonschema.validate(params.arguments, event["arguments"])
         except jsonschema.ValidationError:

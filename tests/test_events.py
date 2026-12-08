@@ -18,7 +18,6 @@ CATALOG = [
         "event": "record.write",
         "description": "A record was written",
         "arguments": FILTERS,
-        "callback_verification": True,
     }
 ]
 
@@ -283,18 +282,18 @@ async def test_hosted_event_methods_require_auth(method, path):
     assert response.status_code == 401
 
 
-async def test_old_backend_cannot_silently_skip_callback_verification(fake_fulcra):
+async def test_backend_rejection_of_verification_is_reported(fake_fulcra):
     import base64
+    import io
+    from urllib.error import HTTPError
 
     from mcp.shared.exceptions import MCPError
 
-    old_catalog = [
-        {k: v for k, v in entry.items() if k != "callback_verification"}
-        for entry in CATALOG
-    ]
     fake_fulcra.fulcra_api.side_effect = [
-        json.dumps(old_catalog).encode(),
-        b'{"id":"unverified","expires_at":"2026-12-06T00:00:00Z"}',
+        json.dumps(CATALOG).encode(),
+        HTTPError(
+            "https://example.com", 422, "Unsupported option", {}, io.BytesIO(b"{}")
+        ),
     ]
     async with Client(create_server()) as client:
         with pytest.raises(MCPError) as error:
@@ -310,9 +309,10 @@ async def test_old_backend_cannot_silently_skip_callback_verification(fake_fulcr
                     },
                 },
             )
-    assert error.value.code == -32026
+    assert error.value.code == -32602
     assert [c.kwargs["method"] for c in fake_fulcra.fulcra_api.call_args_list] == [
-        "GET"
+        "GET",
+        "POST",
     ]
 
 
