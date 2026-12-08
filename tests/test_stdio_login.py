@@ -1,6 +1,12 @@
-"""PLAT-967: a stdio server without saved credentials keeps answering while the
-device-code login waits. get_fulcra_object() runs on the event loop, so it must
-never wait on the network or on the user."""
+"""The local (stdio) server's sign-in.
+
+PLAT-967: a stdio server without saved credentials keeps answering while the
+device-code login waits, so get_fulcra_object() must never wait on the network
+or on the user.
+
+Credentials live in the file the ``fulcra`` CLI uses, here under a temporary
+XDG_CONFIG_HOME; refreshes go through fulcra-api's CredentialsFile.
+"""
 
 import asyncio
 import threading
@@ -10,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastmcp.exceptions import ToolError
 from fulcra_api.credentials import FulcraCredentials
+from fulcra_api.oidc import FulcraOIDCProvider, FulcraReauthRequired
 
 from fulcra_mcp import credentials
 from fulcra_mcp.settings import settings
@@ -36,34 +43,43 @@ class FakeOidc:
 
 
 @pytest.fixture
-def login(monkeypatch):
+def store(tmp_path, monkeypatch):
+    """The credentials file, empty, under a temporary config directory."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "fulcra_environment", "stdio")
+    return credentials.credentials_store()
+
+
+@pytest.fixture
+def login(store, monkeypatch):
     """Stdio mode with no saved credentials and a scripted device flow.
 
     Set ``login.flow`` to a function taking the prompt callback and returning
-    credentials (or raising). ``login.started`` counts logins begun.
+    credentials (or raising). ``login.started`` counts logins begun. Clients on
+    stored credentials are real.
     """
 
     class Login:
         flow = None
         started = 0
-        saved = []
 
     state = Login()
+    real_api = credentials.FulcraAPI
 
-    class FakeAPI:
-        def __init__(self, **kwargs):
+    class FakeLoginAPI:
+        def __init__(self):
             state.started += 1
             self.oidc = FakeOidc(lambda cb: state.flow(cb))
-            self.fulcra_credentials = None
 
-    monkeypatch.setattr(settings, "fulcra_environment", "stdio")
-    monkeypatch.setattr(credentials, "stdio_fulcra", None)
+    def api(**kwargs):
+        if "credentials" in kwargs:
+            return real_api(**kwargs)
+        return FakeLoginAPI()
+
     monkeypatch.setattr(credentials, "_login_thread", None)
     monkeypatch.setattr(credentials, "_login_prompt", None)
     monkeypatch.setattr(credentials, "_login_error", None)
-    monkeypatch.setattr(credentials, "_load_stdio_credentials", lambda: None)
-    monkeypatch.setattr(credentials, "_save_stdio_credentials", state.saved.append)
-    monkeypatch.setattr(credentials, "SynchronizedFulcraAPI", FakeAPI)
+    monkeypatch.setattr(credentials, "FulcraAPI", api)
     monkeypatch.setattr(credentials.webbrowser, "open_new_tab", lambda uri: True)
     return state
 
@@ -144,16 +160,15 @@ def _message_or_empty() -> str:
     return ""
 
 
-def test_completed_login_is_saved_and_used(login):
-    creds = fresh_creds()
-    login.flow = lambda prompt: creds
+def test_completed_login_is_saved_and_used(login, store):
+    login.flow = lambda prompt: fresh_creds()
 
     _message_or_empty()
-    wait_for(lambda: credentials.stdio_fulcra is not None)
+    wait_for(lambda: credentials._login_thread is None)
 
-    assert credentials.get_fulcra_object() is credentials.stdio_fulcra
-    assert credentials.stdio_fulcra.fulcra_credentials is creds
-    assert login.saved == [creds]
+    assert store.load().access_token == "fake-token"
+    assert credentials.get_fulcra_object().fulcra_credentials.access_token == "fake-token"
+    assert login.started == 1
 
 
 def test_failed_login_reports_the_failure_without_waiting(login):
@@ -183,3 +198,80 @@ def test_expired_login_reports_failure_then_starts_over(login):
     call()
     assert login.started == 2
     wait_for(lambda: credentials._login_thread is None)
+
+
+def expired_creds() -> FulcraCredentials:
+    return FulcraCredentials(
+        access_token="old",
+        access_token_expiration=datetime.now(UTC) - timedelta(minutes=1),
+        refresh_token="r1",
+    )
+
+
+def test_an_expiring_token_is_refreshed_and_saved_for_the_cli(store, monkeypatch):
+    store.save(expired_creds())
+    refreshed = FulcraCredentials(
+        access_token="new",
+        access_token_expiration=datetime.now(UTC) + timedelta(hours=1),
+        refresh_token="r2",
+    )
+    monkeypatch.setattr(FulcraOIDCProvider, "refresh_credentials", lambda self, creds: refreshed)
+
+    api = credentials.get_fulcra_object()
+
+    assert api.fulcra_credentials.access_token == "new"
+    saved = store.load()
+    assert (saved.access_token, saved.refresh_token) == ("new", "r2")
+
+
+def test_a_rejected_refresh_token_starts_a_new_login(login, store, monkeypatch):
+    store.save(expired_creds())
+
+    def rejected(self, creds):
+        raise FulcraReauthRequired("refresh token revoked")
+
+    monkeypatch.setattr(FulcraOIDCProvider, "refresh_credentials", rejected)
+    release = threading.Event()
+    login.flow = lambda prompt: release.wait(10) and None
+    try:
+        assert "starting" in call()
+        assert login.started == 1
+    finally:
+        release.set()
+        wait_for(lambda: credentials._login_thread is None)
+
+
+def test_concurrent_tool_calls_spend_the_refresh_token_once(store, monkeypatch):
+    """Tool calls run in worker threads at once; with refresh-token rotation,
+    spending the same refresh token twice makes Auth0 revoke the session. The
+    credentials file's lock lets one thread refresh while the others wait and
+    then reuse what it saved."""
+    store.save(expired_creds())
+    spent = []
+
+    def refresh(self, creds):
+        spent.append(creds.refresh_token)
+        time.sleep(0.05)  # long enough for the other threads to arrive
+        return FulcraCredentials(
+            access_token="new",
+            access_token_expiration=datetime.now(UTC) + timedelta(hours=1),
+            refresh_token="r2",
+        )
+
+    monkeypatch.setattr(FulcraOIDCProvider, "refresh_credentials", refresh)
+    barrier = threading.Barrier(4, timeout=5)
+    tokens = []
+
+    def tool_call():
+        barrier.wait()
+        tokens.append(credentials.get_fulcra_object().fulcra_credentials.access_token)
+
+    workers = [threading.Thread(target=tool_call) for _ in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+
+    assert spent == ["r1"]
+    assert tokens == ["new"] * 4
+

@@ -284,6 +284,9 @@ jobs:
           FULCRA_API: ${{ needs.config.outputs.fulcra_api }}
           OIDC_CLIENT_ID: ${{ needs.config.outputs.oidc_client_id }}
           OPENAI_APPS_CHALLENGE: ${{ needs.config.outputs.openai_apps_challenge }}
+          # The target's public URL, e.g. its custom domain; defaults to the
+          # service's run.app URL. Ignored for previews, which use their tag URL.
+          PUBLIC_URL: ${{ vars.OIDC_SERVER_URL }}
         run: |
           for v in PROJECT REGION SERVICE; do
             if [ -z "${!v}" ]; then
@@ -292,8 +295,18 @@ jobs:
             fi
           done
 
+          # The OAuth issuer and Auth0 callback origin (OIDC_SERVER_URL) is fixed
+          # per revision: a preview answers on its tag URL,
+          # https://<tag>---<service host>, so it signs users in there.
+          service_url="$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" --format='value(status.url)')"
+          if [ -n "$REVISION_TAG" ]; then
+            oidc_server_url="https://$REVISION_TAG---${service_url#https://}"
+          else
+            oidc_server_url="${PUBLIC_URL:-$service_url}"
+          fi
+
           # "^|^" switches gcloud's list delimiter from "," to "|".
-          env_vars="^|^FULCRA_ENVIRONMENT=$FULCRA_ENVIRONMENT|FULCRA_OIDC_DOMAIN=$FULCRA_OIDC_DOMAIN|FULCRA_API=$FULCRA_API|OIDC_CLIENT_ID=$OIDC_CLIENT_ID"
+          env_vars="^|^FULCRA_ENVIRONMENT=$FULCRA_ENVIRONMENT|FULCRA_OIDC_DOMAIN=$FULCRA_OIDC_DOMAIN|FULCRA_API=$FULCRA_API|OIDC_CLIENT_ID=$OIDC_CLIENT_ID|OIDC_SERVER_URL=$oidc_server_url"
           args=(--image "$IMAGE" --region "$REGION" --project "$PROJECT" --quiet)
           if [ -n "$OPENAI_APPS_CHALLENGE" ]; then
             env_vars+="|OPENAI_APPS_CHALLENGE=$OPENAI_APPS_CHALLENGE"

@@ -11,7 +11,7 @@ from . import server_info, tools
 from .apps import app_mcp
 from .fulcra_settings import settings_mcp
 from .mentions import mentions_mcp
-from .provider import oauth_provider
+from .oauth import oauth_provider
 from .tool_logging import ToolCallLogging
 
 INSTRUCTIONS = (

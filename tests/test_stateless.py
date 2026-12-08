@@ -5,15 +5,13 @@ every day or two on its own); with stateful sessions every connected client
 then got ``404 Session not found``. See docs/disconnect-diagnosis.md.
 """
 
-import time
 from contextlib import asynccontextmanager
 
 import httpx
 import pytest
-from mcp.server.auth.provider import AccessToken
 
-from fulcra_mcp.main import app, oauth_provider
-from fulcra_mcp.provider import OIDC_SCOPES
+from conftest import AUTHORIZED, login
+from fulcra_mcp.main import app
 from fulcra_mcp.settings import settings
 
 MCP_HEADERS = {
@@ -37,12 +35,7 @@ TOOLS_LIST = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
 async def mcp_client(tmp_path):
     previous_state_path = settings.state_path
     settings.state_path = tmp_path
-    oauth_provider.tokens["mcp_test"] = AccessToken(
-        token="mcp_test",
-        client_id="c",
-        scopes=OIDC_SCOPES,
-        expires_at=int(time.time()) + 3600,
-    )
+    AUTHORIZED["mcp_test"] = login("mcp_test")
     transport = httpx.ASGITransport(app=app)
     try:
         # httpx does not run the ASGI lifespan, which is what starts the
@@ -57,7 +50,7 @@ async def mcp_client(tmp_path):
         ):
             yield client
     finally:
-        oauth_provider.tokens.pop("mcp_test", None)
+        AUTHORIZED.pop("mcp_test", None)
         settings.state_path = previous_state_path
 
 

@@ -8,26 +8,29 @@ from pathlib import Path
 import structlog
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from mcp.server.auth.routes import create_protected_resource_routes
 from pydantic import AnyHttpUrl
 from starlette.datastructures import MutableHeaders
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 
-from . import file_transfer, server_info
-from .claude_endpoint import CLAUDE_MCP_PATH, create_claude_server
-from .credentials import fulcra_for_grant
-from .endpoint import create_server
-from .hermes_endpoint import HERMES_MCP_PATH, create_hermes_server
 from .logging_config import configure_logging
-from .openai_endpoint import OPENAI_MCP_PATH, create_openai_server
-from .provider import oauth_provider
-from .public_url import PublicOriginMiddleware
 from .settings import settings
-from .trace_context import TraceContextMiddleware, project_from_metadata
 
+# Before the imports below: building the OAuth provider (oauth.py) logs, and
+# those lines must already go to stderr in the configured format.
 configure_logging(settings.log_format)
+
+from . import file_transfer, server_info  # noqa: E402
+from .claude_endpoint import CLAUDE_MCP_PATH, create_claude_server  # noqa: E402
+from .credentials import fulcra_for_grant  # noqa: E402
+from .endpoint import create_server  # noqa: E402
+from .hermes_endpoint import HERMES_MCP_PATH, create_hermes_server  # noqa: E402
+from .openai_endpoint import OPENAI_MCP_PATH, create_openai_server  # noqa: E402
+from .oauth import oauth_provider  # noqa: E402
+from .trace_context import TraceContextMiddleware, project_from_metadata  # noqa: E402
+
 logger = structlog.getLogger(__name__)
 
 # The Fulcra client has no per-request timeout; bound every outbound request
@@ -155,7 +158,8 @@ async def server_card_preflight() -> Response:
 # document with the matching identifier.
 MCP_MOUNTS = ("/mcp", "/MCP", OPENAI_MCP_PATH, CLAUDE_MCP_PATH, HERMES_MCP_PATH)
 MCP_RESOURCE_PATHS = tuple(path for mount in MCP_MOUNTS for path in (mount, mount + "/"))
-for _path in MCP_RESOURCE_PATHS:
+# A local stdio server has no OAuth provider, and nothing to discover.
+for _path in MCP_RESOURCE_PATHS if oauth_provider is not None else ():
     for _route in create_protected_resource_routes(
         resource_url=AnyHttpUrl(f"{str(oauth_provider.base_url).rstrip('/')}{_path}"),
         authorization_servers=[oauth_provider.issuer_url],
@@ -177,15 +181,14 @@ def file_download(token: str) -> Response:
             status_code=410,
             media_type="text/plain",
         )
-    creds = oauth_provider.reload_grant(target["grant_id"])
-    if creds is None:
+    fulcra = fulcra_for_grant(target["grant_id"])
+    if fulcra is None:
         return Response(
             "The Fulcra sign-in behind this link has ended. Reconnect Fulcra and ask for a new link.",
             status_code=410,
             media_type="text/plain",
         )
     try:
-        fulcra = fulcra_for_grant(target["grant_id"], creds)
         upstream = fulcra.download_file(
             target["file_id"], fulcra_userid=target.get("fulcra_userid")
         )
@@ -222,12 +225,12 @@ async def file_upload(token: str, request: Request) -> Response:
     it's short-lived; it acts for the login that made it."""
 
     def fulcra_for(grant_id: str):
-        creds = oauth_provider.reload_grant(grant_id)
-        if creds is None:
+        fulcra = fulcra_for_grant(grant_id)
+        if fulcra is None:
             raise file_transfer.LinkUploadError(
                 410, "The Fulcra sign-in behind this link has ended. Reconnect Fulcra and ask for a new link."
             )
-        return fulcra_for_grant(grant_id, creds)
+        return fulcra
 
     length = request.headers.get("content-length")
     try:
@@ -247,24 +250,6 @@ async def file_upload(token: str, request: Request) -> Response:
             media_type="text/plain",
         )
     return Response(json.dumps(result) + "\n", media_type="application/json")
-
-
-@app.get("/callback")
-async def callback_handler(request: Request) -> Response:
-    code = request.query_params.get("code")
-    state = request.query_params.get("state")
-
-    if not code or not state:
-        raise HTTPException(400, "Missing code or state parameter")
-
-    try:
-        redirect_uri = await oauth_provider.handle_callback(code, state)
-        return RedirectResponse(status_code=302, url=redirect_uri)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Unexpected error", exc_info=e)
-    raise HTTPException(500, "Unexpected error")
 
 
 # OpenAI sends an invalid token_endpoint_auth_method, so we ignore that with this
@@ -470,7 +455,6 @@ class MCPErrorLoggingMiddleware:
 app.add_middleware(OpenAIWorkaroundMiddleware)
 app.add_middleware(MCPErrorLoggingMiddleware)
 app.add_middleware(PathFormChallengeMiddleware)
-app.add_middleware(PublicOriginMiddleware, advertised_origin=str(oauth_provider.base_url))
 # Added last, so it is outermost and every line logged for a request carries
 # its trace. Only JSON logs reach Cloud Logging as structured entries.
 if settings.log_format == "json":
