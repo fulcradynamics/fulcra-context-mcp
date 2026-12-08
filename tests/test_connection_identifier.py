@@ -30,11 +30,10 @@ def api(monkeypatch):
     return api
 
 
-@pytest.mark.asyncio
-async def test_tool_description_only_verified_and_noop(api):
+def test_tool_description_only_verified_and_noop(api):
     fn = getattr(tools, 'set_contact_identifier')
     original = dict(api.entry)
-    result = json.loads(await fn(TYPE_ID, 'Travel'))
+    result = json.loads(fn(TYPE_ID, 'Travel'))
     assert result['identifier'] == 'Travel' and result['changed'] is True
     assert api.entry == {**original, 'description': helper().write_contact_identifier(original['description'], 'Travel')}
     api.update_data_type.assert_not_called()
@@ -45,56 +44,51 @@ async def test_tool_description_only_verified_and_noop(api):
     assert api.resolve_data_type.call_count == 2
     for call in api.resolve_data_type.call_args_list:
         assert call.kwargs == {'fulcra_userid': 'own'}
-    result = json.loads(await fn(TYPE_ID, 'Travel'))
+    result = json.loads(fn(TYPE_ID, 'Travel'))
     assert result['changed'] is False
     assert api.resolve_data_type.call_count == 4
     assert sum(c.kwargs['method'] == 'PUT' for c in api.fulcra_api.call_args_list) == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize('change', [{'fulcra_userid': 'peer'}, {'fulcra_userid': None}, {'name': 'Not connection'}, {'id': 'MomentAnnotation/other'}, {'deprecated': True}])
-async def test_tool_ownership_and_scope(api, change):
+def test_tool_ownership_and_scope(api, change):
     api.entry.update(change)
-    result = await getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
+    result = getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
     assert 'verified' not in result.lower()
     api.update_data_type.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_tool_ambiguous_resolution_and_malformed_marker(api):
+def test_tool_ambiguous_resolution_and_malformed_marker(api):
     api.resolve_data_type.side_effect = lambda *a, **kw: [dict(api.entry), dict(api.entry)]
-    assert 'ambiguous' in (await getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
+    assert 'ambiguous' in (getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
     api.update_data_type.assert_not_called()
     api.resolve_data_type.side_effect = lambda *a, **kw: [dict(api.entry)]
     api.entry['description'] = 'Prose [mesh_identifier: bad]'
-    assert 'malformed' in (await getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
+    assert 'malformed' in (getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
     api.update_data_type.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_tool_readback_mismatch_is_not_success(api):
+def test_tool_readback_mismatch_is_not_success(api):
     original_transport = api.fulcra_api.side_effect
     api.fulcra_api.side_effect = lambda path, **kw: original_transport(path, **{**kw, 'method': 'GET'})
-    result = await getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
+    result = getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
     assert 'could not verify' in result.lower()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize('value', ['MomentAnnotation/not-a-uuid', 'Metric/12345678-1234-4234-8234-123456789abc', '12345678-1234-4234-8234-123456789abc'])
-async def test_tool_rejects_invalid_id_without_lookup(api, value):
-    await getattr(tools, 'set_contact_identifier')(value, 'Travel')
+def test_tool_rejects_invalid_id_without_lookup(api, value):
+    getattr(tools, 'set_contact_identifier')(value, 'Travel')
     api.resolve_data_type.assert_not_called()
     api.update_data_type.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_tool_requires_auth(monkeypatch):
+def test_tool_requires_auth(monkeypatch):
     from fastmcp.exceptions import ToolError
     def denied():
         raise ToolError('not connected')
     monkeypatch.setattr(tools, 'get_fulcra_object', denied)
     with pytest.raises(ToolError, match='not connected'):
-        await getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
+        getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
 
 import pytest
 

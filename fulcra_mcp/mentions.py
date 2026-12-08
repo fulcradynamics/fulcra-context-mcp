@@ -43,18 +43,18 @@ def _direct_recipient(share):
     return None
 
 
-async def _discover_threads() -> dict[str, str]:
+def _discover_threads() -> dict[str, str]:
     # These helpers use the existing request-scoped credentials in both transports.
     # Never retain account discovery or turn an upstream failure into empty success.
     try:
-        catalog = json.loads((await get_data_catalog()).removeprefix(
+        catalog = json.loads(get_data_catalog().removeprefix(
             "Available data types, grouped by compatible tool: "))
-        shares = json.loads((await list_shares(direction="both")).removeprefix("Shares: "))
+        shares = json.loads(list_shares(direction="both").removeprefix("Shares: "))
         for entries in catalog.values():
             for entry in entries:
                 if not entry.get('fields') and entry.get('id', '').startswith('Event/'):
-                    exact = json.loads((await get_data_catalog(data_type=entry['id'],
-                        fulcra_userid=entry.get('fulcra_userid') or shares['own_fulcra_userid'])).removeprefix(
+                    exact = json.loads(get_data_catalog(data_type=entry['id'],
+                        fulcra_userid=entry.get('fulcra_userid') or shares['own_fulcra_userid']).removeprefix(
                             'Available data types, grouped by compatible tool: '))
                     matches = [e for group in exact.values() for e in group if e.get('id') == entry['id']
                                and e.get('fulcra_userid', shares['own_fulcra_userid']) == entry.get('fulcra_userid', shares['own_fulcra_userid'])]
@@ -136,9 +136,9 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
     meta={"ui": {"visibility": ["app"]}},
     annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
 )
-async def search_agent_contacts(query: str) -> ToolResult:
+def search_agent_contacts(query: str) -> ToolResult:
     """Find Agent Contact opening actions for the composer without reading messages."""
-    threads = await _discover_threads()
+    threads = _discover_threads()
     items = [{"type": "resource_link", "uri": "contacts://threads",
               "name": "Agents I Know", "title": "Agents I Know", "mimeType": "application/json",
               "description": "Open the clickable connection list in chat with open_agent_contacts({})."}]
@@ -160,10 +160,10 @@ def contact_list_descriptor() -> dict:
 
 
 @mentions_mcp.resource("contacts://threads/id-{peer}", mime_type="application/json")
-async def contact_thread_descriptor(peer: str) -> ResourceResult:
+def contact_thread_descriptor(peer: str) -> ResourceResult:
     """Revalidate a referenced exact peer; return identity only, never message history."""
     # FastMCP decodes the template parameter once. Do not unquote it again.
-    threads = await _discover_threads()
+    threads = _discover_threads()
     if peer not in threads:
         raise ResourceError("Agent Contact thread is not available to this account.")
     return ResourceResult([ResourceContent(

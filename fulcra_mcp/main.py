@@ -25,6 +25,7 @@ from .openai_endpoint import OPENAI_MCP_PATH, create_openai_server
 from .provider import oauth_provider
 from .public_url import PublicOriginMiddleware
 from .settings import settings
+from .trace_context import TraceContextMiddleware, project_from_metadata
 
 configure_logging(settings.log_format)
 logger = structlog.getLogger(__name__)
@@ -470,6 +471,13 @@ app.add_middleware(OpenAIWorkaroundMiddleware)
 app.add_middleware(MCPErrorLoggingMiddleware)
 app.add_middleware(PathFormChallengeMiddleware)
 app.add_middleware(PublicOriginMiddleware, advertised_origin=str(oauth_provider.base_url))
+# Added last, so it is outermost and every line logged for a request carries
+# its trace. Only JSON logs reach Cloud Logging as structured entries.
+if settings.log_format == "json":
+    app.add_middleware(
+        TraceContextMiddleware,
+        project=settings.google_cloud_project or project_from_metadata(),
+    )
 app.mount(OPENAI_MCP_PATH, openai_asgi_app)
 app.mount(CLAUDE_MCP_PATH, claude_asgi_app)
 app.mount(HERMES_MCP_PATH, hermes_asgi_app)

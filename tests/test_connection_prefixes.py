@@ -19,7 +19,7 @@ async def test_search_and_catalog_preserve_both_channel_prefixes(fake_fulcra, pr
         assert len(result.structured_content['items']) == 2
         opened = await client.call_tool('open_agent_contacts', {'peer_fulcra_userid': 'peer'})
         assert opened.structured_content['peer_fulcra_userid'] == 'peer'
-        catalog = json.loads((await tools.get_data_catalog(data_type='Event/a', fulcra_userid='peer'))
+        catalog = json.loads(tools.get_data_catalog(data_type='Event/a', fulcra_userid='peer')
                              .removeprefix('Available data types, grouped by compatible tool: '))
         channel = next(e for entries in catalog.values() for e in entries if e['id'] == 'Event/a')
         assert channel['description'].startswith(f'{prefix} channel ')

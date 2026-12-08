@@ -9,4 +9,4 @@ HERMES_MCP_PATH = "/hermes/mcp"
 
 
 def create_hermes_server():
-    return create_server()
+    return create_server("hermes")

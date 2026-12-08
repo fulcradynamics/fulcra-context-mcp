@@ -122,7 +122,6 @@ def test_old_handshake_without_creation_timestamp_does_not_match(api):
 @pytest.mark.parametrize('open_invitation', [False, True])
 @pytest.mark.parametrize('created', [None, '2026-09-30T00:00:00.123456Z'])
 def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, created):
-    import asyncio
     from fulcra_mcp import openai_endpoint, tools
     if open_invitation:
         from test_open_invitations import clone_api
@@ -133,7 +132,7 @@ def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, cr
     handshake(api, prepared['code'])
     api.rows[(PEER, IN)][0]['topic'] = prepared['topic']
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
-    result = asyncio.run(openai_endpoint.match_agent_invitations())
+    result = openai_endpoint.match_agent_invitations()
     assert result['results'][0]['status'] == 'matched'
     for call in api.fulcra_v1_records.call_args_list:
         days, seconds, end = re.search(r'\[(\d+)d(?:(\d+)s)?\] @ ([\d.]+)', call.args[0]).groups()

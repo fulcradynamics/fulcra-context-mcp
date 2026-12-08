@@ -178,7 +178,7 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def subscribe(self, context, params):
-        catalog = await _webhook_json("/input/v1/webhook/events")
+        catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
         event = next(
             (e for e in catalog if e["event"] == params.name == "record.write"), None
         )
@@ -205,7 +205,8 @@ class WebhookEvents(ServerExtension):
             )
         ttl = max(60_000, min(params.ttl_ms or 86_400_000, 86_400_000))
         expires = datetime.now(timezone.utc) + timedelta(milliseconds=ttl)
-        subscription = await _webhook_json(
+        subscription = await asyncio.to_thread(
+            _webhook_json,
             "/input/v1/webhook",
             "POST",
             {
@@ -239,7 +240,7 @@ class WebhookEvents(ServerExtension):
                 code=-32602, message="Invalid event filter arguments."
             ) from None
         url = callback_url(params.delivery.url)
-        subscriptions = await _webhook_json("/input/v1/webhook")
+        subscriptions = await asyncio.to_thread(_webhook_json, "/input/v1/webhook")
         subscription = next(
             (
                 s
@@ -264,7 +265,7 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def list_events(self, context, params):
-        catalog = await _webhook_json("/input/v1/webhook/events")
+        catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
         return result(
             context,
             events=[
