@@ -11,5 +11,16 @@ export function channelMetadata(description) {
   } catch { return {}; }
 }
 
+// One of the user's own agents' unshared boxes, as { agent, box }.
+export function myAgentBox(description) {
+  try {
+    const value = fieldSpan(description, 'my_agent')?.[2];
+    if (!value || typeof value !== 'object' || Object.keys(value).sort().join() !== 'agent,box'
+      || !['inbox', 'outbox'].includes(value.box) || typeof value.agent !== 'string'
+      || !value.agent.trim() || value.agent.length > 80) return undefined;
+    return value;
+  } catch { return undefined; }
+}
+
 export const isInvitationTemplate = entry => entry.name === 'connect-our-agents-standing-invitation'
   || channelMetadata(entry.description).invitation?.prefix === 'open_invitation';

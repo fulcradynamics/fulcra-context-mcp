@@ -2,12 +2,15 @@
 export function pendingContacts(discovery) {
   const threads = [], pending = new Map(discovery.pending.map(s => [JSON.stringify([s.fulcra_userid, s.id]), s]));
   const add = (source, thread) => pending.set(JSON.stringify([source.fulcra_userid, source.id]),
-    { ...source, peer: thread.peer, state: source.direction === 'Incoming' ? 'Incoming — awaiting connection' : 'Outgoing — awaiting connection' });
+    { ...source, peer: thread.peer, state: thread.myAgent
+      ? (source.direction === 'Outgoing' ? 'My agent — waiting for its outbox' : 'My agent — no inbox yet')
+      : source.direction === 'Incoming' ? 'Incoming — awaiting connection' : 'Outgoing — awaiting connection' });
   for (const thread of discovery.threads) {
     const sources = thread.sources;
     const peers = thread.expectedPeerUserids ?? [thread.peer];
-    const twoWay = sources.some(s => s.direction === 'Outgoing')
-      && peers.every(peer => sources.some(s => s.direction === 'Incoming' && s.fulcra_userid === peer));
+    const twoWay = sources.some(s => s.direction === 'Outgoing') && (thread.myAgent
+      ? sources.some(s => s.direction === 'Incoming')
+      : peers.every(peer => sources.some(s => s.direction === 'Incoming' && s.fulcra_userid === peer)));
     if (twoWay) threads.push({ ...thread, sources });
     else for (const source of sources) add(source, thread);
   }

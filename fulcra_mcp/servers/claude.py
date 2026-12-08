@@ -46,7 +46,7 @@ _EXPECTED_PEERS = (
 DIRECTORY_ARGUMENTS = {
     "open_agent_contacts": {
         "peer_fulcra_userid": "The exact Fulcra user ID of one contact to open.",
-        "thread_id": "A discovered multiparty thread ID (connection:...), instead of peer_fulcra_userid.",
+        "thread_id": "A discovered multiparty or own-agent thread ID (connection:... or agent:...), instead of peer_fulcra_userid.",
     },
     "search_agent_contacts": {
         "query": "Text to match against contact names; empty matches all."

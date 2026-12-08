@@ -151,7 +151,8 @@ export function setupThreadActions(app, lifecycle, context, container, isCurrent
     const acknowledgementAddress = ackAddress();
     const allowed = selectedSources(view().thread, draft.excludedSources, source.id).sources.map(sourceKey);
     const unread = unreadMessages((view().result?.messages ?? []).filter(m => allowed.includes(sourceKey(m.source))), draft.acks), target = unread.at(-1);
-    const peer = target?.source.fulcra_userid ?? audience?.[0] ?? peerId(), mid = messageId(), startedAt = Date.now();
+    const peer = target?.source.fulcra_userid ?? audience?.[0] ?? (view().thread?.myAgent ? source.fulcra_userid : peerId()),
+      mid = messageId(), startedAt = Date.now();
     const envelope = { id: mid, sender: view().viewingAgent, kind: target ? 'reply' : 'message', priority: 'P2',
       topic: target?.record.topic ?? 'chat', body: input.value, ...(target ? { in_reply_to: target.record.id } : {}) };
     // Progress and success show as the message's own badge (sending… → sent).

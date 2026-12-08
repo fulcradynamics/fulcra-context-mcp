@@ -229,3 +229,15 @@ def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, m
     result = getattr(tools, tool)(**args)
     assert result['status'] == 'posted' and result['status_cleared'] is True
     assert api.description == 'connect-agents-with-anyone channel\n\n[mesh_identifier: "Alex"]'
+
+
+@pytest.mark.parametrize('box,shared,status', [('inbox', False, 'posted'), ('outbox', False, 'rejected'), ('inbox', True, 'rejected')])
+def test_own_agent_inbox_takes_the_users_messages_without_a_share(api, box, shared, status):
+    resolve = api.resolve_data_type
+    api.resolve_data_type = lambda *a, **kw: [dict(e, description=f'Agent contact channel\nMy agent: {{"agent":"Claude","box":"{box}"}}')
+                                               for e in resolve(*a, **kw)]
+    if not shared:
+        api.shares = []
+    result = send(api, peer_userid=OWN)
+    assert result['status'] == status
+    assert bool(api.writes) == (status == 'posted')

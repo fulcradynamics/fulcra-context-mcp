@@ -225,6 +225,10 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
       if (!provenance) { provenance = doc.createElement('span'); provenance.className = 'message-source'; meta.append(provenance); }
       provenance.hidden = !selected?.participants;
       provenance.textContent = selected?.participants ? `${readable(selected.participants.find(p => p.id === source.fulcra_userid)?.name, 'Contact')} — ${source.association === 'matched' ? 'saved match' : 'association unverified'}` : '';
+      // Messages from the user's own agents carry a badge.
+      let mine = item.querySelector('.my-agent-badge');
+      if (!mine) { mine = doc.createElement('span'); mine.className = 'my-agent-badge'; mine.textContent = 'My agent'; meta.append(mine); }
+      mine.hidden = !(incoming && selected?.myAgent);
       // Optimistic send state for outgoing posts.
       let badge = item.querySelector('.send-badge');
       if (state && !badge) { badge = doc.createElement('span'); badge.className = 'send-badge'; meta.append(badge); }
@@ -277,7 +281,7 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
     rosterWarning.textContent = thread.warnings.filter(w => /audiences|co-recipients/.test(w)).join(' ');
     rosterWarning.hidden = !rosterWarning.textContent;
     converted.hidden = !thread.convertedFrom?.length;
-    endButton.hidden = Boolean(thread.participants) || !availableSources(thread).some(s => s.direction === 'Outgoing');
+    endButton.hidden = Boolean(thread.participants || thread.myAgent) || !availableSources(thread).some(s => s.direction === 'Outgoing');
     refreshLegacyHandoff();
   };
   // The thread's current topic (latest meaningful one), shown under the name.
