@@ -5,16 +5,21 @@ the proxy runs an ordinary authorization-code + PKCE login against Fulcra's
 pre-registered Auth0 app. It keeps the user's Auth0 tokens, refreshes them
 itself, and hands clients only its own signed JWTs.
 
-Everything the proxy remembers (registered clients, logins in progress, Auth0
-tokens, JWT-to-Auth0 mappings) lives in one ``AsyncKeyValue`` store:
+What the proxy remembers (logins in progress, Auth0 tokens, JWT-to-Auth0
+mappings) lives in one ``AsyncKeyValue`` store:
 
 * **Valkey** when ``VALKEY_HOST`` is set: shared by every instance, so a login
   can start on one and finish on another and a refresh on one is seen by all;
 * otherwise **files** under ``state_path/oauth``, for a single instance.
 
-The store is Fernet-encrypted at rest (it holds Auth0 refresh tokens). The
+That store is Fernet-encrypted at rest (it holds Auth0 refresh tokens). The
 encryption and JWT signing keys come from config, so a restart or deploy keeps
 every client signed in.
+
+Registered clients are the exception: they stay where the previous provider
+kept them, as plain ``state_path/<client_id>.json`` files (client_store.py), so
+clients registered before the switch keep working and none can be lost with
+Valkey.
 
 A tool call's ``get_access_token().token`` is the user's current Auth0 access
 token; ``credentials.get_fulcra_object`` calls the Fulcra API with it. A
@@ -35,7 +40,9 @@ from fastmcp.server.auth.jwt_issuer import derive_jwt_key
 from fastmcp.server.auth.oidc_proxy import OIDCProxy
 from key_value.aio.protocols import AsyncKeyValue
 from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+from key_value.aio.wrappers.routing import CollectionRoutingWrapper
 
+from .client_store import LegacyClientFileStore
 from .settings import Settings, settings
 
 logger = structlog.getLogger(__name__)
@@ -57,6 +64,10 @@ CALLBACK_PATH = "/callback"
 REFRESH_MARGIN_SECONDS = 120
 
 _STORAGE_KEY_SALT = "fulcra-context-mcp-oauth-storage-v1"
+
+# The collection FastMCP's OAuthProxy keeps registered clients in (its
+# ``_client_store`` default). tests/test_oauth.py fails if that ever changes.
+CLIENTS_COLLECTION = "mcp-oauth-proxy-clients"
 
 _CONSENT = {"always": True, "remember": "remember", "never": False}
 
@@ -177,7 +188,8 @@ def _raw_store(cfg: Settings) -> AsyncKeyValue:
 
 
 def build_client_storage(cfg: Settings) -> AsyncKeyValue:
-    """The encrypted store for all of the proxy's state."""
+    """The store for all of the proxy's state: encrypted, except registered
+    clients, which are plain files in ``state_path`` (see client_store.py)."""
     backend = storage_backend(cfg)
     if backend == "memory":
         logger.warning("oauth_storage_ephemeral", hint="clients must sign in again after a restart")
@@ -191,13 +203,21 @@ def build_client_storage(cfg: Settings) -> AsyncKeyValue:
             else str(cfg.state_path / "oauth") if backend == "file"
             else "memory"
         ),
+        client_storage=str(cfg.state_path) if backend != "memory" else "memory",
     )
-    return FernetEncryptionWrapper(
+    encrypted = FernetEncryptionWrapper(
         key_value=_raw_store(cfg),
         fernet=_fernet(cfg),
         # An entry that no longer decrypts (a changed key) reads as missing:
         # the client signs in again instead of the server failing.
         raise_on_decryption_error=False,
+    )
+    if backend == "memory":
+        return encrypted
+    # Above the encryption, so client files stay plain JSON.
+    return CollectionRoutingWrapper(
+        collection_map={CLIENTS_COLLECTION: LegacyClientFileStore(cfg.state_path)},
+        default_store=encrypted,
     )
 
 

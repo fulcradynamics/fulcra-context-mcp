@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     valkey_ca_cert: SecretStr | None = None
     # The consent page shown before sending the user to Auth0: on every
     # sign-in, once per client ("remember"), or never.
-    oauth_consent: Literal["always", "remember", "never"] = "always"
+    oauth_consent: Literal["always", "remember", "never"] = "never"
 
     log_format: Literal["console", "json"] = "console"
     # Project for Cloud Logging trace correlation (see trace_context.py). With
