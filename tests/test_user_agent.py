@@ -2,6 +2,7 @@
 
 import io
 import json
+import time
 import urllib.request
 from datetime import UTC, datetime, timedelta
 
@@ -77,7 +78,7 @@ def test_newer_fulcra_api_gets_the_token(monkeypatch):
 def test_hosted_requests_carry_the_token(monkeypatch, sent_user_agents):
     monkeypatch.setattr(settings, "fulcra_environment", "prod")
 
-    fulcra = credentials.fulcra_for_grant("grant-1", fresh_creds())
+    fulcra = credentials._hosted_api("auth0-token", time.time() + 3600)
     fulcra.fulcra_api("/user/v1alpha1/info")
 
     assert len(sent_user_agents) == 1
@@ -86,10 +87,10 @@ def test_hosted_requests_carry_the_token(monkeypatch, sent_user_agents):
 
 
 @needs_user_agent_support
-def test_stdio_requests_carry_the_token(monkeypatch, sent_user_agents):
+def test_stdio_requests_carry_the_token(monkeypatch, sent_user_agents, tmp_path):
     monkeypatch.setattr(settings, "fulcra_environment", "stdio")
-    monkeypatch.setattr(credentials, "stdio_fulcra", None)
-    monkeypatch.setattr(credentials, "_load_stdio_credentials", fresh_creds)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    credentials.credentials_store().save(fresh_creds())
 
     fulcra = credentials.get_fulcra_object()
     fulcra.fulcra_api("/user/v1alpha1/info")

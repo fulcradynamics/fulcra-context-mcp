@@ -232,6 +232,32 @@ def report(label: str, tools) -> None:
     print(f"{label} {len(rows)} tools: {total:,} chars (~{total // 4:,} tokens)")
 
 
+
+def offline_hosted_auth() -> None:
+    """Let the hosted server be composed without its OAuth settings or the
+    network: listing tools never authenticates, but building the OAuth proxy
+    needs settings and fetches Auth0's discovery document."""
+    import secrets
+
+    from fastmcp.server.auth.oidc_proxy import OIDCConfiguration, OIDCProxy
+
+    for name, value in {
+        "OIDC_SERVER_URL": "https://mcp.fulcradynamics.com",
+        "OIDC_CLIENT_ID": "measure-tools",
+        "FULCRA_OIDC_DOMAIN": "fulcra.us.auth0.com",
+        "FULCRA_API": "https://api.fulcradynamics.com/",
+        "JWT_SIGNING_KEY": secrets.token_urlsafe(48),
+        "OAUTH_STORAGE": "memory",
+    }.items():
+        os.environ.setdefault(name, value)
+    issuer = "https://fulcra.us.auth0.com"
+    discovery = OIDCConfiguration(
+        strict=False, issuer=f"{issuer}/", authorization_endpoint=f"{issuer}/authorize",
+        token_endpoint=f"{issuer}/oauth/token", jwks_uri=f"{issuer}/.well-known/jwks.json",
+    )
+    OIDCProxy.get_oidc_configuration = lambda *args, **kwargs: discovery
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", nargs="?", default=str(Path(__file__).resolve().parents[1]))
@@ -245,6 +271,8 @@ async def main():
     args = parser.parse_args()
     environment = args.environment or ("prod" if args.codex else os.environ.get("FULCRA_ENVIRONMENT", "prod"))
     os.environ["FULCRA_ENVIRONMENT"] = environment
+    if environment == "prod":
+        offline_hosted_auth()
     sys.path.insert(0, args.checkout)
     if args.inventory:
         if not args.codex:
