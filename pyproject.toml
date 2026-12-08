@@ -9,13 +9,15 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "cryptography>=44",
     "fastapi[standard]>=0.133.0",
-    "fastmcp>=4.0,<5",
+    "fastmcp>=4.2.2,<5",
     "fulcra-api>=0.1.58",
     "google-cloud-storage>=2.18",
     "httpx>=0.28.1",
     "mcp[cli]>=2.3,<3",
     "openpyxl>=3.1",
+    "py-key-value-aio[valkey]>=0.5.0",
     "structlog>=25.4.0",
 ]
 

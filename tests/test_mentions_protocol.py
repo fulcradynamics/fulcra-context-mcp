@@ -1,17 +1,13 @@
 """Serialized HTTP MCP smoke with real request auth and only synthetic backend data."""
 
 import json
-from datetime import datetime, timedelta
 from unittest.mock import create_autospec, Mock
 
 import pytest
 from fulcra_api.core import FulcraAPI
 from fulcra_api.connections import CHANNEL_FIELDS
-from fulcra_api.credentials import FulcraCredentials
-from mcp.server.auth.provider import AccessToken
 
 from fulcra_mcp import credentials, tools
-from fulcra_mcp.main import oauth_provider
 from fulcra_mcp.settings import settings
 from test_stateless import INITIALIZE, mcp_client
 from test_mentions import LIST_ITEM
@@ -20,7 +16,7 @@ from test_mentions import LIST_ITEM
 @pytest.mark.parametrize("requested,negotiated", [("2025-06-18", "2025-06-18"),
                                                 ("2025-11-25", "2025-11-25"),
                                                 ("2026-07-28", "2025-11-25")])
-async def test_mentions_http_protocol(tmp_path, monkeypatch, requested, negotiated):
+async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requested, negotiated):
     fake = create_autospec(FulcraAPI, instance=True)
     fake.get_fulcra_userid.return_value = "synthetic-own"
     fake.v1_catalog.return_value = [{
@@ -31,10 +27,7 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, requested, negotiat
     fake.get_datashares.return_value = []
     fake.v1_catalog_schema.return_value = {'type':'object', **CHANNEL_FIELDS}
     fake.get_shared_datasets.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
-    creds = FulcraCredentials(access_token="synthetic-backend-token",
-                             access_token_expiration=datetime.now() + timedelta(hours=1))
-    other_creds = FulcraCredentials(access_token="synthetic-other-token",
-                                   access_token_expiration=creds.access_token_expiration)
+    authorize("mcp_other", upstream="synthetic-other-token")
     other = create_autospec(FulcraAPI, instance=True)
     other.get_fulcra_userid.return_value = "synthetic-other"
     other.v1_catalog.return_value = []
@@ -43,17 +36,15 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, requested, negotiat
     # Keep the actual get_fulcra_object and HTTP OAuth middleware. No real
     # credentials are loaded and no API object capable of networking is created.
     monkeypatch.setattr(settings, "fulcra_environment", "test")
-    factory = Mock(side_effect=lambda grant_id, **kwargs: fake if kwargs["credentials"] is creds else other)
-    monkeypatch.setattr(credentials, "GrantFulcraAPI", factory)
-    monkeypatch.setattr(oauth_provider, "credentials_for_token",
-                        lambda token: {"mcp_test": ("synthetic-grant", creds),
-                                       "mcp_other": ("synthetic-other-grant", other_creds)}.get(token))
+    # The hosted client for a request's Auth0 token: mcp_test's is fake's.
+    def client_for(access_token, expires_at):
+        return fake if access_token == "upstream-mcp_test" else other
+
+    factory = Mock(side_effect=client_for)
+    monkeypatch.setattr(credentials, "_hosted_api", factory)
     assert tools.get_fulcra_object is credentials.get_fulcra_object
 
     async with mcp_client(tmp_path) as http:
-        monkeypatch.setitem(oauth_provider.tokens, "mcp_other", AccessToken(
-            token="mcp_other", client_id="other", scopes=oauth_provider.tokens["mcp_test"].scopes,
-            expires_at=oauth_provider.tokens["mcp_test"].expires_at))
         async def rpc(method, params=None):
             response = await http.post("/mcp", json={"jsonrpc": "2.0", "id": 2,
                                                      "method": method, "params": params or {}})
@@ -88,7 +79,7 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, requested, negotiat
         factory.side_effect = RuntimeError("backend offline")
         for query in ["anyquery", "Agent Contacts", "unmatched"]:
             assert (await rpc("tools/call", {"name": "search_agent_contacts", "arguments": {"query": query}}))["result"]["isError"]
-        factory.side_effect = lambda grant_id, **kwargs: fake if kwargs["credentials"] is creds else other
+        factory.side_effect = client_for
         # Old references continue to resolve only with current account authorization.
         read = {"uri": "contacts://threads/id-peer%2F%252F"}
         resource, = (await rpc("resources/read", read))["result"]["contents"]

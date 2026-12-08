@@ -1465,25 +1465,6 @@
       }
     },
     {
-      "name": "debug_token_info",
-      "title": "Debug Token Info",
-      "description": "Return info about the local session's Fulcra credentials.\n\nShows expiry and refresh-token presence for the stdio session's stored\ncredentials. Useful for diagnosing authentication issues.",
-      "inputSchema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {}
-      },
-      "annotations": {
-        "title": "Debug Token Info",
-        "readOnlyHint": true
-      },
-      "_meta": {
-        "fastmcp": {
-          "tags": []
-        }
-      }
-    },
-    {
       "name": "get_user_info",
       "title": "Get User Info",
       "description": "Return general info about the Fulcra user.\n\nReturns user references such as time zone, calendar ids, and other metadata.",
