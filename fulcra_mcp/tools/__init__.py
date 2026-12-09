@@ -727,6 +727,7 @@ def record_data(
     tags: list[str] | None = None,
     fields: dict[str, Any] | None = None,
     record_id: str | None = None,
+    delivery: Literal["immediate", "batch"] | None = None,
 ) -> str:
     """Record a single record for a recordable data type.
 
@@ -753,6 +754,9 @@ def record_data(
             out and one is generated. To retry a send whose outcome is
             unknown, pass the id from the first attempt: a record sent again
             with the same id is stored as the same record, not a second one.
+        delivery: Defaults to immediate for v1 records (including webhook events),
+            batch for legacy annotations. Use batch to defer ingestion without
+            webhook events. Immediate requires a v1 data type.
     Returns:
         Confirmation including the upload ID and the recorded fields.
     """
@@ -786,6 +790,8 @@ def record_data(
         return "end_time must not be before start_time."
 
     api_version = entry["api_version"]
+    if delivery == "immediate" and api_version != "v1":
+        return "Immediate delivery is only supported for v1 data types."
     if record_id is not None:
         if api_version != "v1":
             return f"record_id applies only to v1 data types; {data_type!r} is {api_version}."
@@ -866,7 +872,10 @@ def record_data(
             hint = " This type records a time range; pass both start_time and end_time."
         return f"Record is not valid for {data_type}: {error_msg}.{hint}"
 
-    resp = fulcra.record_data_type(target_type, [record], api_version)
+    if delivery is None:
+        delivery = "immediate" if is_v1 else "batch"
+    delivery_options = {"delivery": "immediate"} if delivery == "immediate" else {}
+    resp = fulcra.record_data_type(target_type, [record], api_version, **delivery_options)
     with_id = f" with id {record['id']}" if "id" in record else ""
     return (
         f"Recorded 1 {data_type} record{with_id} (upload ID {resp.get('upload_id')}): "

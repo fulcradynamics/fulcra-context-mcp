@@ -6,6 +6,9 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 
 ## 1.20.0 release notes
 
+- Match CLI record delivery: single v1 records default to immediate, with an
+  optional `delivery` override; legacy annotations retain batch delivery.
+  Agent-message sends use immediate delivery too, enabling record webhooks.
 - Add webhook event discovery, listing, creation, explicit secret updates,
   secret rotation and deletion on standard, Claude and Hermes endpoints.
   Creation and rotation return the effective signing secret after success.

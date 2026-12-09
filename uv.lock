@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -15,8 +15,8 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P2W"
 
 [options.exclude-newer-package]
-fulcra-api = false
 fulcra = false
+fulcra-api = false
 fulcra-data-types = false
 
 [[package]]
@@ -695,7 +695,7 @@ server = [
 
 [[package]]
 name = "fulcra-api"
-version = "0.1.58"
+version = "0.1.62"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -704,9 +704,9 @@ dependencies = [
     { name = "jsonschema" },
     { name = "puremagic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/92/76/0d8fb7b0a85e16760c3fe364777fb70cd70b76836b93fb3b36dcce9d67d9/fulcra_api-0.1.58.tar.gz", hash = "sha256:83631dacece07cb311888b24d71bbbe37976e911b69770ed909096aabcc621e2", size = 86530, upload-time = "2026-11-04T19:15:30.925Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d4/8a/013d095a9a62061f6da946761c2445c82735c09185cb2a0946df6e3ae6ed/fulcra_api-0.1.62.tar.gz", hash = "sha256:467239d2f2c7990b8aa185a20e8e2d45a1641cf2a2d1dd67bc2c7b17ea1814a5", size = 90787, upload-time = "2026-12-07T20:15:48.98Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/38/2a70b230329e35cd41b1d4458d06294503c73862e0f047c2f07da0ab9845/fulcra_api-0.1.58-py3-none-any.whl", hash = "sha256:23d1f88717c78784371e0ab6ea6401a0726e533d5bb511dda1d579980bf51663", size = 95968, upload-time = "2026-11-04T19:15:29.759Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/1e/8df738e19bab61397e5dd7367aea4aa04d77fdc93be9a356766703aaa94c/fulcra_api-0.1.62-py3-none-any.whl", hash = "sha256:67f156baa0397ecb2afdf8762e80ea41eb882df035ddb9f7aeb5057efd86bb9c", size = 100833, upload-time = "2026-12-07T20:15:47.53Z" },
 ]
 
 [[package]]
@@ -738,7 +738,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=44" },
     { name = "fastapi", extras = ["standard"], specifier = ">=0.133.0" },
     { name = "fastmcp", specifier = ">=4.2.2,<5" },
-    { name = "fulcra-api", specifier = ">=0.1.58" },
+    { name = "fulcra-api", specifier = ">=0.1.61" },
     { name = "google-cloud-storage", specifier = ">=2.18" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3,<3" },
