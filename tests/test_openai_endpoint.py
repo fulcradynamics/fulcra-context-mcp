@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from fulcra_mcp.main import app
-from fulcra_mcp.openai_endpoint import OPENAI_HIDDEN_TOOLS, OPENAI_MCP_PATH
+from fulcra_mcp.servers.openai import OPENAI_HIDDEN_TOOLS, OPENAI_MCP_PATH
 from test_stateless import INITIALIZE, TOOLS_LIST, mcp_client
 
 

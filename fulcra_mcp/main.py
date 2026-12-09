@@ -23,11 +23,11 @@ from .settings import settings
 configure_logging(settings.log_format)
 
 from . import file_transfer, server_info  # noqa: E402
-from .claude_endpoint import CLAUDE_MCP_PATH, create_claude_server  # noqa: E402
+from .servers.claude import CLAUDE_MCP_PATH, create_server as create_claude_server  # noqa: E402
 from .credentials import fulcra_for_grant  # noqa: E402
-from .endpoint import create_server  # noqa: E402
-from .hermes_endpoint import HERMES_MCP_PATH, create_hermes_server  # noqa: E402
-from .openai_endpoint import OPENAI_MCP_PATH, create_openai_server  # noqa: E402
+from .servers.fulcra import create_server  # noqa: E402
+from .servers.hermes import HERMES_MCP_PATH, create_server as create_hermes_server  # noqa: E402
+from .servers.openai import OPENAI_MCP_PATH, create_server as create_openai_server  # noqa: E402
 from .oauth import oauth_provider  # noqa: E402
 from .trace_context import TraceContextMiddleware, project_from_metadata  # noqa: E402
 
@@ -61,13 +61,7 @@ cors_middleware = [
     )
 ]
 
-# Stateless: every POST is self-contained, so nothing is lost when Cloud Run
-# replaces or redeploys the instance, and there is no per-session state to leak
-# (stateful sessions were never released - claude.ai never sends DELETE - and
-# the resulting memory growth recycled the instance every day or two, which in
-# turn broke users' stored Fulcra credentials; see docs/disconnect-diagnosis.md).
-# GET (server-initiated SSE stream) is not served in this mode; clients treat
-# the 405 as "unsupported" per the MCP spec. None of our tools need it.
+# Get ASGI applications for each of our MCP variants, using the same middleware and stateless configuration
 mcp_asgi_app = mcp.http_app(path="/", middleware=cors_middleware, stateless_http=True)
 openai_asgi_app = openai_mcp.http_app(path="/", middleware=cors_middleware, stateless_http=True)
 claude_asgi_app = claude_mcp.http_app(path="/", middleware=cors_middleware, stateless_http=True)

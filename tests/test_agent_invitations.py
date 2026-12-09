@@ -122,7 +122,8 @@ def test_old_handshake_without_creation_timestamp_does_not_match(api):
 @pytest.mark.parametrize('open_invitation', [False, True])
 @pytest.mark.parametrize('created', [None, '2026-09-30T00:00:00.123456Z'])
 def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, created):
-    from fulcra_mcp import openai_endpoint, tools
+    from fulcra_mcp import tools
+    from fulcra_mcp.servers import openai as openai_endpoint
     if open_invitation:
         from test_open_invitations import clone_api
         clone_api(api)

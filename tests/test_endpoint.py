@@ -23,8 +23,8 @@ async def test_openai_contract_unchanged():
 
 @pytest.mark.parametrize('openai_first', [False, True])
 async def test_fresh_factories_keep_endpoint_contracts_isolated(openai_first):
-    from fulcra_mcp.endpoint import create_server
-    from fulcra_mcp.openai_endpoint import create_openai_server
+    from fulcra_mcp.servers.fulcra import create_server
+    from fulcra_mcp.servers.openai import create_server as create_openai_server
 
     factories = [(create_server, mcp), (create_openai_server, openai_mcp)]
     if openai_first:
