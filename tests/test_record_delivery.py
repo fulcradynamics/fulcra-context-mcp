@@ -88,7 +88,10 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
         tool = next(t for t in await client.list_tools() if t.name == 'record_data')
         prop = tool.input_schema['properties']['delivery']
         assert prop['enum'] == ['immediate', 'batch']
-        assert prop['description']
+        assert prop['description'] == (
+            'Defaults to immediate for v1 records to trigger webhook events.\n'
+            'Immediate requires a v1 data type.'
+        )
         assert 'delivery' not in tool.input_schema['required']
         for delivery in (None, 'immediate', 'batch'):
             args = {'data_type': CHANNEL, 'fields': MESSAGE}

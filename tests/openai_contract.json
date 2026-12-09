@@ -500,7 +500,7 @@
             "type": "string"
           },
           "delivery": {
-            "description": "Defaults to immediate for v1 records (including webhook events),\nbatch for legacy annotations. Use batch to defer ingestion without\nwebhook events. Immediate requires a v1 data type.",
+            "description": "Defaults to immediate for v1 records to trigger webhook events.\nImmediate requires a v1 data type.",
             "enum": [
               "immediate",
               "batch"
