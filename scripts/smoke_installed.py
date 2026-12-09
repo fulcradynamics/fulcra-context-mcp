@@ -19,9 +19,9 @@ from mcp.client.stdio import stdio_client
 async def main():
     installed = Path(fulcra_mcp.__file__).resolve()
     assert 'site-packages' in str(installed), installed
-    from fulcra_mcp.endpoint import create_server
-    from fulcra_mcp.openai_endpoint import create_openai_server, CREATE_SHARE_DESCRIPTION
-    from fulcra_mcp.claude_endpoint import create_claude_server
+    from fulcra_mcp.servers.fulcra import create_server
+    from fulcra_mcp.servers.openai import create_server as create_openai_server, CREATE_SHARE_DESCRIPTION
+    from fulcra_mcp.servers.claude import create_server as create_claude_server
 
     # Exercise the packaged factories, including the OpenAI-only override.
     for factory in (create_server, create_openai_server, create_claude_server):
