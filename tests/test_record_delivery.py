@@ -64,10 +64,10 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
     from fastmcp import Client
     from fulcra_api.core import FulcraAPI
     from fulcra_api.credentials import FulcraCredentials
-    from fulcra_mcp.endpoint import create_server
-    from fulcra_mcp.openai_endpoint import create_openai_server
-    from fulcra_mcp.claude_endpoint import create_claude_server
-    from fulcra_mcp.hermes_endpoint import create_hermes_server
+    from fulcra_mcp.servers.fulcra import create_server
+    from fulcra_mcp.servers.openai import create_server as create_openai_server
+    from fulcra_mcp.servers.claude import create_server as create_claude_server
+    from fulcra_mcp.servers.hermes import create_server as create_hermes_server
 
     factories = dict(standard=create_server, openai=create_openai_server,
                      claude=create_claude_server, hermes=create_hermes_server)
