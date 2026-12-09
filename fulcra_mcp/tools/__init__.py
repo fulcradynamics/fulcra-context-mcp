@@ -2402,40 +2402,38 @@ def _data_type_not_shared_message(
 WebhookSecret = Annotated[str, Field(min_length=24, max_length=256)]
 
 
-async def _webhook_json(path: str, method: str = "GET", body: dict | None = None):
-    response = await asyncio.to_thread(
-        get_fulcra_object().fulcra_api, path, method=method, data=body
-    )
+def _webhook_json(path: str, method: str = "GET", body: dict | None = None):
+    response = get_fulcra_object().fulcra_api(path, method=method, data=body)
     return json.loads(response)
 
 
 @tools_mcp.tool(annotations={"title": "List Webhooks", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def list_webhooks() -> str:
+def list_webhooks() -> str:
     """List your webhook subscriptions and their IDs; signing secrets are never returned.
 
     Use an ID with update_webhook, rotate_webhook_secret or delete_webhook.
     For record.write, arguments.fulcra_userid identifies another user's records;
     the top-level fulcra_userid is the subscription owner.
     """
-    return json.dumps(await _webhook_json("/input/v1/webhook"))
+    return json.dumps(_webhook_json("/input/v1/webhook"))
 
 
 @tools_mcp.tool(annotations={"title": "Get Webhook Events", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_webhook_events() -> str:
+def get_webhook_events() -> str:
     """Discover subscribable events, descriptions and event-specific argument schemas.
 
     Pass an event's name to create_webhook. Its arguments field is a JSON Schema:
     supply a matching JSON object as create_webhook.arguments, not the schema
     itself. This lists event definitions, not past events or deliveries.
     """
-    return json.dumps(await _webhook_json("/input/v1/webhook/events"))
+    return json.dumps(_webhook_json("/input/v1/webhook/events"))
 
 
 @tools_mcp.tool(annotations={"title": "Create Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
 @_friendly_http_errors
-async def create_webhook(
+def create_webhook(
     url: str,
     event: str,
     arguments: dict[str, Any] | None = None,
@@ -2462,13 +2460,13 @@ async def create_webhook(
     }
     if arguments is not None:
         body["arguments"] = arguments
-    result = await _webhook_json("/input/v1/webhook", "POST", body)
+    result = _webhook_json("/input/v1/webhook", "POST", body)
     return json.dumps({**result, "secret": body["secret"]})
 
 
 @tools_mcp.tool(annotations={"title": "Update Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
+def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
     """Set a subscription's signing secret; all other fields remain unchanged.
 
     Update the receiving endpoint to use this secret for signature verification.
@@ -2479,13 +2477,13 @@ async def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
         webhook_id: Subscription ID from list_webhooks.
         secret: New signing secret, 24–256 characters.
     """
-    result = await _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
+    result = _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
     return json.dumps(result)
 
 
 @tools_mcp.tool(annotations={"title": "Rotate Webhook Secret", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def rotate_webhook_secret(webhook_id: UUID) -> str:
+def rotate_webhook_secret(webhook_id: UUID) -> str:
     """Generate and set a secure signing secret, changing no other fields.
 
     Returns the subscription plus its new secret only after a successful update.
@@ -2496,21 +2494,19 @@ async def rotate_webhook_secret(webhook_id: UUID) -> str:
         webhook_id: Subscription ID from list_webhooks.
     """
     secret = secrets.token_urlsafe(32)
-    result = await _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
+    result = _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
     return json.dumps({**result, "secret": secret})
 
 
 @tools_mcp.tool(annotations={"title": "Delete Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-async def delete_webhook(webhook_id: UUID) -> str:
+def delete_webhook(webhook_id: UUID) -> str:
     """Permanently delete an authorized webhook subscription; cannot be undone.
 
     Args:
         webhook_id: Subscription ID from list_webhooks.
     """
-    await asyncio.to_thread(
-        get_fulcra_object().fulcra_api, f"/input/v1/webhook/{webhook_id}", method="DELETE"
-    )
+    get_fulcra_object().fulcra_api(f"/input/v1/webhook/{webhook_id}", method="DELETE")
     return json.dumps({"id": str(webhook_id), "deleted": True})
 
 
