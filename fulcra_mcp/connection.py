@@ -150,7 +150,7 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
             attempted = True
             uploaded = False
             try:
-                api.record_data_type(outbox, [record], 'v1')
+                api.record_data_type(outbox, [record], 'v1', delivery='immediate')
                 uploaded = True
             except HTTPError as exc:
                 if exc.code < 500:

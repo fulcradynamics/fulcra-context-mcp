@@ -498,6 +498,14 @@
           "record_id": {
             "description": "v1 types only. The id (a UUID) to give the record. Leave it\nout and one is generated. To retry a send whose outcome is\nunknown, pass the id from the first attempt: a record sent again\nwith the same id is stored as the same record, not a second one.",
             "type": "string"
+          },
+          "delivery": {
+            "description": "Defaults to immediate for v1 records (including webhook events),\nbatch for legacy annotations. Use batch to defer ingestion without\nwebhook events. Immediate requires a v1 data type.",
+            "enum": [
+              "immediate",
+              "batch"
+            ],
+            "type": "string"
           }
         },
         "required": [

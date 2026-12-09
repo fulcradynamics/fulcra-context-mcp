@@ -93,7 +93,7 @@ class Account:
             self.v1_catalog_schema(channel, version), format_checker=jsonschema.FormatChecker())
         return [error.message for row in rows for error in validator.iter_errors(row)]
 
-    def record_data_type(self, channel, rows, version):
+    def record_data_type(self, channel, rows, version, *, delivery=None):
         self.writes.append(('send', copy.deepcopy(rows)))
         if self.fail == 'send':
             raise TimeoutError()
@@ -223,7 +223,7 @@ async def test_denied_acceptance_send_and_independent_broad_share(accounts, monk
     from urllib.error import HTTPError
     a, b, active = accounts
     a.shares.append(dict(id=str(uuid4()), share_all_data=True, fulcra_data_types=[], permissions=[]))
-    def deny(channel, rows, version):
+    def deny(channel, rows, version, *, delivery=None):
         a.writes.append(('send', rows))
         raise HTTPError('synthetic', 403, 'denied', {}, None)
     monkeypatch.setattr(a, 'record_data_type', deny)

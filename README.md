@@ -58,6 +58,16 @@ metadata tools include:
 
 App-only implementation tools are not part of the public model-facing reference.
 
+### Record delivery
+
+Like the CLI, `record_data` defaults to immediate delivery for a single v1
+record, including user-defined Event and Metric records. Immediate delivery
+emits `record.write` events for matching webhook subscriptions as well as normal
+ingestion. Set `delivery="batch"` to defer ingestion without webhook events.
+Legacy annotations default to batch; `delivery="immediate"` requires v1.
+Agent-message sends also use immediate delivery; posted still means own
+readback, not peer receipt or webhook-delivery confirmation.
+
 ### Webhook management
 
 On the standard, Claude and Hermes endpoints (and local stdio), use

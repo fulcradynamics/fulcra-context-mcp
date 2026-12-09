@@ -36,7 +36,8 @@ async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, auth
         fake.get_datashares.return_value = [dict(id=GRANT, datashare_name='connect-agents-with-anyone: test', share_all_data=False, fulcra_data_types=[OUTBOX], permissions=[dict(allowed_fulcra_userid=PEER)])]
         fake.validate_records.return_value = []
         saved[owner] = []
-        def record(target, rows, version, owner=owner):
+        def record(target, rows, version, owner=owner, *, delivery=None):
+            assert delivery == 'immediate'
             saved[owner].extend(rows)
             return {'upload_id': 'synthetic'}
         fake.record_data_type.side_effect = record
