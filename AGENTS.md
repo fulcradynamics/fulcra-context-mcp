@@ -115,6 +115,18 @@ All time parameters must include time zones (ISO 8601 format). Always translate 
 
 Use MCP discovery for current tool schemas and descriptions. App-only helpers are not agent workflow dependencies.
 
+### Webhook tools
+
+On standard, Claude and Hermes endpoints, start with `get_webhook_events` for
+event names and argument JSON Schemas, then use `create_webhook` with a matching
+argument object and a user-authorized HTTPS delivery URL. `list_webhooks` gives
+subscription IDs for `update_webhook` (supply a secret), `rotate_webhook_secret`
+(generate one) or `delete_webhook` (permanent). Creation and rotation return the
+effective secret only after success; save it securely and update the receiver's
+signature verifier. Recreating the same URL/event/arguments replaces its secret.
+Expiry and delivery-format inputs are omitted; the submitted OpenAI endpoint
+keeps its existing tool contract.
+
 ### Changing a panel UI (for contributors)
 
 Hosts store a panel's `ui://` URI when a connector or plugin is published, so a

@@ -4,6 +4,13 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.20.0 release notes
+
+- Add webhook event discovery, listing, creation, explicit secret updates,
+  secret rotation and deletion on standard, Claude and Hermes endpoints.
+  Creation and rotation return the effective signing secret after success.
+  No expiry or delivery-format inputs, UI changes, or OpenAI contract changes.
+
 ## 1.19.20 release notes
 
 - Contacts UI v86: with no sender name chosen and no single earlier one in the
