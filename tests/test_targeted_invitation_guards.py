@@ -40,7 +40,8 @@ def test_non_protocol_exact_outbox_grant_stops_matching(api, open_invitation):
 
 
 async def test_check_configuration_advertised_as_owned():
-    from fulcra_mcp.main import mcp
+    from fulcra_mcp.servers import all_servers
+    mcp = all_servers()["fulcra"]
     async with Client(mcp) as client:
         tool = next(t for t in await client.list_tools() if t.name == 'get_message_check_status')
     assert tool.description is not None

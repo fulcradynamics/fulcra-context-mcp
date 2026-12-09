@@ -6,8 +6,8 @@ import pytest
 from fastmcp import Client
 from mcp.types import Request, RequestParams
 
-from fulcra_mcp.endpoint import create_server
-from fulcra_mcp.openai_endpoint import create_openai_server
+from fulcra_mcp.servers.fulcra import create_server
+from fulcra_mcp.servers.openai import create_server as create_openai_server
 
 FILTERS = {
     "type": "object",
@@ -271,7 +271,7 @@ async def test_other_delivery_methods_are_not_registered(method):
 async def test_hosted_event_methods_require_auth(method, path):
     import httpx
 
-    from fulcra_mcp.main import app
+    from fulcra_mcp.http_server.asgi import app
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"

@@ -1,7 +1,8 @@
 """Discovery retains consolidated data tools and connection workflows."""
 from fastmcp import Client
 
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 
 
 async def test_model_tool_inventory_is_not_arbitrarily_capped():

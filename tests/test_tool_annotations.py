@@ -50,7 +50,8 @@ async def test_composed_hosted_annotations_over_json_transport():
         command=sys.executable,
         args=["-c", "import runpy; "
               f"runpy.run_path({str(MEASURE_TOOLS)!r})['offline_hosted_auth'](); "
-              "from fulcra_mcp.main import mcp; mcp.run(transport='stdio', show_banner=False)"],
+              "from fulcra_mcp.process import configure_process; configure_process(); "
+              "from fulcra_mcp.servers import create_server; create_server('fulcra').run(transport='stdio', show_banner=False)"],
         env={**os.environ, "FULCRA_ENVIRONMENT": "prod"},
     )
     async with stdio_client(params) as (read, write):

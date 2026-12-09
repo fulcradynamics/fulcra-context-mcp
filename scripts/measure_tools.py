@@ -281,7 +281,13 @@ async def main():
     else:
         from fastmcp import Client
         if args.codex:
-            from fulcra_mcp.main import mcp as server
+            try:
+                from fulcra_mcp.process import configure_process
+                configure_process()  # before the servers: oauth.py logs, and only stderr may carry it
+                from fulcra_mcp.servers import all_servers
+                server = all_servers()["fulcra"]
+            except ImportError:  # a checkout from before servers.all_servers
+                from fulcra_mcp.main import mcp as server
         else:
             from fulcra_mcp.tools import tools_mcp as server
         async with Client(server) as client:

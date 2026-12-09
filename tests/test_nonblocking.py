@@ -14,9 +14,10 @@ from fulcra_api.credentials import FulcraCredentials
 from fulcra_mcp import tools
 from fulcra_mcp.apps import app_mcp
 from fulcra_mcp.fulcra_settings import settings_mcp
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 from fulcra_mcp.mentions import mentions_mcp
-from fulcra_mcp.openai_endpoint import openai_tools
+from fulcra_mcp.servers.openai import openai_tools
 from fulcra_mcp.tools import tools_mcp
 
 LEAF_SERVERS = [tools_mcp, openai_tools, app_mcp, mentions_mcp, settings_mcp]

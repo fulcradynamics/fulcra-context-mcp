@@ -7,7 +7,7 @@ This is an MCP server that provides tools and resources to call the Fulcra API u
 
 There is a public instance of this server running at `https://mcp.fulcradynamics.com/mcp`. The OpenAI plugin connects to `https://mcp.fulcradynamics.com/openai/mcp`, which excludes webhook management and `get_location`, `get_sleep`, `get_workouts` and `get_time_series`. Claude's connector and plugin connect to `https://mcp.fulcradynamics.com/claude/mcp`: the `/mcp` tools without those four data tools, with the contact panels always offered. The Hermes plugin connects to `https://mcp.fulcradynamics.com/hermes/mcp`, currently the same as `/mcp`. See [https://docs.fulcradynamics.com/](https://docs.fulcradynamics.com/) to get started quickly. This repo is primarily for users who need to run the server locally, want to see under the hood, or want to help contribute.
 
-When run on its own (or when `FULCRA_ENVIRONMENT` is set to `stdio`), it acts as a local MCP server using the stdio transport.  Otherwise, it acts as a remote server using the Streamable HTTP transport.  It handles the OAuth2 callback, but doesn't leak the exchanged tokens to MCP clients.  Instead, it maintains a mapping table and runs its own OAuth2 service between MCP clients.
+`fulcra-context-mcp` runs it as a local MCP server using the stdio transport.  `python -m fulcra_mcp.http_server`, with `FULCRA_ENVIRONMENT` set to a hosted environment (anything but `stdio`), runs it as a remote server using the Streamable HTTP transport.  It handles the OAuth2 callback, but doesn't leak the exchanged tokens to MCP clients.  Instead, it maintains a mapping table and runs its own OAuth2 service between MCP clients.
 
 Set `OPENAI_APPS_CHALLENGE` to the OpenAI plugin portal's domain verification token to serve it at `/.well-known/openai-apps-challenge`; unset, that path returns 404.
 
@@ -57,6 +57,16 @@ metadata tools include:
   `/openai/mcp` keeps its existing plugin contract and invitation UI.
 
 App-only implementation tools are not part of the public model-facing reference.
+
+### Record delivery
+
+Like the CLI, `record_data` defaults to immediate delivery for a single v1
+record, including user-defined Event and Metric records. Immediate delivery
+emits `record.write` events for matching webhook subscriptions as well as normal
+ingestion. Set `delivery="batch"` to defer ingestion without webhook events.
+Legacy annotations default to batch; `delivery="immediate"` requires v1.
+Agent-message sends also use immediate delivery; posted still means own
+readback, not peer receipt or webhook-delivery confirmation.
 
 ### Webhook management
 

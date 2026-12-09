@@ -10,7 +10,9 @@ import jsonschema
 from fastmcp import Client
 from fulcra_api import connections
 from fulcra_mcp import connection, tools
-from fulcra_mcp.main import mcp, openai_mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
+openai_mcp = all_servers()["openai"]
 
 OWN = '00000000-0000-4000-8000-000000000001'
 PEER = '00000000-0000-4000-8000-000000000002'
@@ -91,7 +93,7 @@ class Account:
             self.v1_catalog_schema(channel, version), format_checker=jsonschema.FormatChecker())
         return [error.message for row in rows for error in validator.iter_errors(row)]
 
-    def record_data_type(self, channel, rows, version):
+    def record_data_type(self, channel, rows, version, *, delivery=None):
         self.writes.append(('send', copy.deepcopy(rows)))
         if self.fail == 'send':
             raise TimeoutError()
@@ -221,7 +223,7 @@ async def test_denied_acceptance_send_and_independent_broad_share(accounts, monk
     from urllib.error import HTTPError
     a, b, active = accounts
     a.shares.append(dict(id=str(uuid4()), share_all_data=True, fulcra_data_types=[], permissions=[]))
-    def deny(channel, rows, version):
+    def deny(channel, rows, version, *, delivery=None):
         a.writes.append(('send', rows))
         raise HTTPError('synthetic', 403, 'denied', {}, None)
     monkeypatch.setattr(a, 'record_data_type', deny)

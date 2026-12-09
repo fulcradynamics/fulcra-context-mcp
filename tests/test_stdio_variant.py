@@ -14,31 +14,28 @@ from fulcra_mcp.settings import Settings
 
 
 @pytest.mark.parametrize('variant,server', [
-    ('standard', 'mcp'), ('openai', 'openai_mcp'), ('claude', 'claude_mcp'),
+    ('fulcra', 'fulcra'), ('standard', 'fulcra'), ('openai', 'openai'),
+    ('claude', 'claude'), ('hermes', 'hermes'),
 ])
 def test_stdio_selects_variant(monkeypatch, variant, server):
     monkeypatch.setenv('FULCRA_MCP_VARIANT', variant)
     monkeypatch.setattr(main, 'settings', Settings())
     runners = {}
-    for name in ('mcp', 'openai_mcp', 'claude_mcp'):
-        runners[name] = Mock()
-        monkeypatch.setattr(main, name, runners[name])
+    monkeypatch.setattr(main, 'create_server', lambda name: runners.setdefault(name, Mock()))
     main.main()
+    assert list(runners) == [server]
     runners[server].run.assert_called_once_with()
-    for name, runner in runners.items():
-        if name != server:
-            runner.run.assert_not_called()
 
 
-def test_standard_default_and_invalid_variant(monkeypatch):
+def test_fulcra_default_and_invalid_variant(monkeypatch):
     monkeypatch.delenv('FULCRA_MCP_VARIANT', raising=False)
-    assert Settings().fulcra_mcp_variant == 'standard'
+    assert Settings().fulcra_mcp_variant == 'fulcra'
     monkeypatch.setenv('FULCRA_MCP_VARIANT', 'unknown')
     with pytest.raises(ValidationError):
         Settings()
 
 
-@pytest.mark.parametrize('variant', ['standard', 'openai', 'claude'])
+@pytest.mark.parametrize('variant', ['fulcra', 'openai', 'claude'])
 async def test_variant_over_stdio(variant, tmp_path):
     # Only the backend is synthetic; exercise the real entrypoint and JSON wire.
     script = """
@@ -60,7 +57,7 @@ main.main()
             await session.initialize()
             tools = {tool.name for tool in (await session.list_tools()).tools}
             assert 'get_user_info' in tools
-            assert ('get_location' in tools) == (variant == 'standard')
+            assert ('get_location' in tools) == (variant == 'fulcra')
             resources = (await session.list_resources()).resources
             contacts = next(r for r in resources if '/contacts/' in str(r.uri))
             result = await session.read_resource(contacts.uri)
@@ -70,16 +67,43 @@ main.main()
             assert json.loads(account.content[0].text.removeprefix('User information: ')) == {'test_account': 'stdio'}
 
 
-@pytest.mark.parametrize('variant', ['standard', 'openai', 'claude'])
+def test_stdio_entrypoint_refuses_a_hosted_environment(monkeypatch):
+    monkeypatch.setattr(main, 'settings', Settings(fulcra_environment='production'))
+    create = Mock()
+    monkeypatch.setattr(main, 'create_server', create)
+    with pytest.raises(SystemExit, match='fulcra_mcp.http_server'):
+        main.main()
+    create.assert_not_called()
+
+
+def test_http_entrypoint_refuses_stdio(monkeypatch):
+    from fulcra_mcp.http_server import __main__ as http_main
+    from fulcra_mcp.http_server import app as http_app
+
+    monkeypatch.setattr(http_main, 'settings', Settings(fulcra_environment='stdio'))
+    run = Mock()
+    monkeypatch.setattr(http_app.uvicorn, 'run', run)
+    with pytest.raises(SystemExit, match='stdio'):
+        http_main.main()
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize('variant', ['fulcra', 'openai', 'claude'])
 def test_http_keeps_all_routes(monkeypatch, tmp_path, variant):
-    monkeypatch.setattr(main, 'settings', Settings(
+    from fulcra_mcp.http_server import __main__ as http_main
+    from fulcra_mcp.http_server import app as http_app
+    from fulcra_mcp.http_server.asgi import app
+
+    hosted = Settings(
         fulcra_environment='production', fulcra_mcp_variant=variant,
         state_path=tmp_path, port=4499,
-    ))
+    )
+    monkeypatch.setattr(http_main, 'settings', hosted)
+    monkeypatch.setattr(http_app, 'settings', hosted)
     run = Mock()
-    monkeypatch.setattr(main.uvicorn, 'run', run)
-    main.main()
-    assert run.call_args.args == (main.app,)
+    monkeypatch.setattr(http_app.uvicorn, 'run', run)
+    http_main.main()
+    assert run.call_args.args == (app,)
     assert {'/mcp', '/openai/mcp', '/claude/mcp', '/hermes/mcp'} <= {
-        route.path for route in main.app.routes
+        getattr(route, 'path', None) for route in app.routes
     }

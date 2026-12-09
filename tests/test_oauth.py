@@ -1,6 +1,6 @@
 """The hosted server's OAuth: FastMCP's OIDCProxy in front of Fulcra's Auth0.
 
-The app under test (fulcra_mcp.main) has a real FulcraOIDCProxy whose Auth0
+The app under test (fulcra_mcp.http_server.asgi) has a real FulcraOIDCProxy whose Auth0
 discovery is stubbed (conftest.make_test_provider). Token *validation* there is
 faked, since it would need a real Auth0 token; the tests below that build their
 own provider use the proxy's real stores instead.
@@ -20,7 +20,7 @@ from starlette.applications import Starlette
 
 from conftest import make_test_provider
 from fulcra_mcp import file_transfer, oauth
-from fulcra_mcp.main import app
+from fulcra_mcp.http_server.asgi import app
 from fulcra_mcp.settings import Settings, settings
 
 ORIGIN = "http://localhost:4499"  # the test provider's OIDC_SERVER_URL
@@ -123,6 +123,7 @@ async def test_login_goes_to_auth0_for_a_refreshable_fulcra_api_token(login_prox
     assert query["redirect_uri"] == [f"{ORIGIN}/callback"]
     assert query["client_id"] == ["test-client"]
     assert query["audience"] == ["https://api.example/"]
+    assert query["screen_hint"] == ["signup"]
     assert set(query["scope"][0].split()) >= {"openid", "profile", "email", "offline_access"}
     assert query["code_challenge_method"] == ["S256"]
     # Auth0 would take a resource as the API to issue for, over the audience.

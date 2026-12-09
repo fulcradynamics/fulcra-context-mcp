@@ -15,6 +15,9 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 
 ## 1.20.0 release notes
 
+- Match CLI record delivery: single v1 records default to immediate, with an
+  optional `delivery` override; legacy annotations retain batch delivery.
+  Agent-message sends use immediate delivery too, enabling record webhooks.
 - Add webhook event discovery, listing, creation, explicit secret updates,
   secret rotation and deletion on standard, Claude and Hermes endpoints.
   Creation and rotation return the effective signing secret after success.
@@ -37,7 +40,7 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 
 ## 1.19.19 release notes
 
-- Serve `/hermes/mcp` for the Hermes plugin (`hermes_endpoint.py`), currently the
+- Serve `/hermes/mcp` for the Hermes plugin (`servers/hermes.py`), currently the
   same server as `/mcp`, so the plugin's behavior can be kept or changed without
   touching `/mcp`.
 - OAuth challenges on all MCP endpoints now link to metadata for the exact
@@ -75,7 +78,7 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 
 ## 1.19.12 release notes
 
-- Serve `/claude/mcp` for Claude's connector and plugin (`claude_endpoint.py`): the
+- Serve `/claude/mcp` for Claude's connector and plugin (`servers/claude.py`): the
   standard tools and instructions plus Claude guidance, contact panel entrypoints
   always listed (Claude hosts render them; stateless HTTP loses the advertised
   capability), and no `get_location`, `get_sleep`, `get_workouts` or
@@ -96,8 +99,8 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 - `/mcp` supports tool-only invitations without installed skills: ready-to-share
   invitation text, explicit delivery with `send_agent_message`, authorized
   acceptance with a first introduction, and inviter completion with matching.
-- Preserve `/openai/mcp` instructions, tools and UI behavior. `tools.py` owns the
-  standard invitations, acceptance and `create_share` wording; `openai_endpoint.py`
+- Preserve `/openai/mcp` instructions, tools and UI behavior. `tools/__init__.py` owns the
+  standard invitations, acceptance and `create_share` wording; `servers/openai.py`
   owns frozen invitation overrides and its submitted sharing description. Shared domain helpers
   keep the existing Event message, topic, sharing and matching protocol.
 - Generic contact panel entrypoints require the advertised MCP Apps extension;

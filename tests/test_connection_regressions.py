@@ -13,7 +13,7 @@ from test_connection_send import API, OWN, PEER, OUT, MID
 def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
     api = API()
     writes = []
-    def write(*args):
+    def write(*args, **kwargs):
         writes.append(args)
         if stop == 'revoked':
             api.shares = []

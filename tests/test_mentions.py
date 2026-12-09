@@ -9,7 +9,8 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp.types import ResourceLink
 from fastmcp.exceptions import McpError
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 from fulcra_mcp import mentions
 from fulcra_api.connections import CHANNEL_FIELDS
 from conftest import FAKE_USER_ID
@@ -127,7 +128,8 @@ async def test_identifier_selection_matches_list_precedence(sources, expected, f
 
 
 async def test_mention_actions_resolve_to_existing_ui_tools(fake_fulcra, app_capabilities):
-    from fulcra_mcp.main import openai_mcp as mcp
+    from fulcra_mcp.servers import all_servers
+    mcp = all_servers()["openai"]
     backend(fake_fulcra, [entry("a", "peer")])
     async with Client(mcp) as client:
         instructions = client.instructions

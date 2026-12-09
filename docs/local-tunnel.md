@@ -1,11 +1,12 @@
 # Local MCP variants through a secure tunnel
 
 Stdio uses the local operator's Fulcra credentials. `FULCRA_MCP_VARIANT` selects
-`standard` (default), `openai`, or `claude`; other values fail settings validation.
-The selected server uses the same composition as `/mcp`, `/openai/mcp`, or
-`/claude/mcp`, respectively, without an HTTP listener or MCP OAuth flow.
-Hosted HTTP still serves all three routes with OAuth; the variant setting does
-not change its routing. Stdio does not test HTTP authentication or browser file
+`fulcra` (default; `standard` is accepted as its old name), `openai`, `claude`,
+or `hermes`; other values fail settings validation. The selected server uses the
+same composition as `/mcp`, `/openai/mcp`, `/claude/mcp`, or `/hermes/mcp`,
+respectively, without an HTTP listener or MCP OAuth flow. Hosted HTTP
+(`python -m fulcra_mcp.http_server`) serves every route with OAuth; the variant
+setting does not change its routing. Stdio does not test HTTP authentication or browser file
 transfer URLs.
 
 ## Prepare the account and checkout
@@ -33,7 +34,7 @@ uv run --locked --env-file /absolute/path/to/fulcra-openai.env fulcra-context-mc
 
 That command speaks MCP over stdio; normally a client launches it. Stop it before
 continuing: the tunnel will launch its own process. Use `claude` to test the
-Claude composition, or omit the variant for the standard server.
+Claude composition, or omit the variant for the default (`fulcra`) server.
 
 ## Create and run a tunnel profile
 

@@ -9,10 +9,10 @@ import urllib.request
 import pytest
 from fastmcp import Client
 
-from fulcra_mcp.endpoint import create_server
-from fulcra_mcp.claude_endpoint import create_claude_server
-from fulcra_mcp.hermes_endpoint import create_hermes_server
-from fulcra_mcp.openai_endpoint import create_openai_server
+from fulcra_mcp.servers.fulcra import create_server
+from fulcra_mcp.servers.claude import create_server as create_claude_server
+from fulcra_mcp.servers.hermes import create_server as create_hermes_server
+from fulcra_mcp.servers.openai import create_server as create_openai_server
 
 from conftest import http_error
 
@@ -47,7 +47,7 @@ async def test_tools_discovered_with_only_approved_inputs(factory):
 @pytest.mark.parametrize('path', ['/mcp', '/claude/mcp', '/hermes/mcp', '/openai/mcp'])
 async def test_hosted_webhook_calls_require_auth(path):
     import httpx
-    from fulcra_mcp.main import app
+    from fulcra_mcp.http_server.asgi import app
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
         response = await client.post(path, json={

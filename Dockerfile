@@ -25,5 +25,5 @@ RUN uv sync --locked
 
 
 ENTRYPOINT ["uv"]
-CMD ["run", "fulcra-context-mcp"]
+CMD ["run", "python", "-m", "fulcra_mcp.http_server"]
 

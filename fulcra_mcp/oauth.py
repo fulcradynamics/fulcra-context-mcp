@@ -248,6 +248,8 @@ def build_oauth_provider(cfg: Settings) -> FulcraOIDCProxy | None:
         client_id=cfg.oidc_client_id,
         client_secret=cfg.oidc_client_secret.get_secret_value() if cfg.oidc_client_secret else None,
         audience=cfg.fulcra_api,
+        # Open Auth0's sign-up screen, which links to sign-in.
+        extra_authorize_params={"screen_hint": "signup"},
         base_url=base_url,
         redirect_path=CALLBACK_PATH,
         required_scopes=REQUIRED_SCOPES,
