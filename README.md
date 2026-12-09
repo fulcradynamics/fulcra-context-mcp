@@ -2,7 +2,6 @@
 
 <!-- mcp-name: com.fulcradynamics/context -->
 
-
 This is an MCP server that provides tools and resources to call the Fulcra API using [`fulcra-api`](https://github.com/fulcradynamics/fulcra-api-python).
 
 There is a public instance of this server running at `https://mcp.fulcradynamics.com/mcp`. The OpenAI plugin connects to `https://mcp.fulcradynamics.com/openai/mcp`, which excludes webhook management and `get_location`, `get_sleep`, `get_workouts` and `get_time_series`. Claude's connector and plugin connect to `https://mcp.fulcradynamics.com/claude/mcp`: the `/mcp` tools without those four data tools, with the contact panels always offered. The Hermes plugin connects to `https://mcp.fulcradynamics.com/hermes/mcp`, currently the same as `/mcp`. See [https://docs.fulcradynamics.com/](https://docs.fulcradynamics.com/) to get started quickly. This repo is primarily for users who need to run the server locally, want to see under the hood, or want to help contribute.
