@@ -47,7 +47,7 @@ subscription. A missing match returns `NotFound`.
 
 Delivery remains input-service's signed HTTPS POST via its existing Cloud Tasks
 queue. Callback verification uses that same restricted HTTP client. Successful
-verification is cached for one day per owner, URL and signing secret within each
+verification is cached for one hour per owner, URL and signing secret within each
 input-service instance; changing filters does not cause another challenge during
 that window, but a new signing secret does.
 
