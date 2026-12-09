@@ -10,7 +10,7 @@ import json
 import httpx
 import pytest
 
-from fulcra_mcp.main import app
+from fulcra_mcp.http_server.asgi import app
 from fulcra_mcp.settings import settings
 
 

@@ -7,7 +7,8 @@ import pytest
 from fastmcp import Client
 
 from fulcra_mcp import server_info
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 
 pytestmark = pytest.mark.usefixtures('app_capabilities')
 

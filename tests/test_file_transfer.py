@@ -356,19 +356,20 @@ async def test_a_hosted_server_makes_a_short_lived_link(call, fake_fulcra, hoste
 
 
 def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
-    import fulcra_mcp.main as main
+    import fulcra_mcp.http_server.routes as routes
+    from fulcra_mcp.http_server.asgi import app
 
     ft._save_record(
         "download_links",
         "tok",
         {"grant_id": "g", "file_id": "f-1", "fulcra_userid": None, "name": "Q3 résumé.xlsx", "expires_at": time.time() + 60},
     )
-    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id: fake_fulcra)
+    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: fake_fulcra)
     upstream = io.BytesIO(b"spreadsheet")
     upstream.headers = {"Content-Length": "11"}
     fake_fulcra.download_file.return_value = upstream
 
-    response = TestClient(main.app).get("/files/download/tok")
+    response = TestClient(app).get("/files/download/tok")
 
     assert response.status_code == 200 and response.content == b"spreadsheet"
     assert "attachment" in response.headers["content-disposition"]
@@ -377,11 +378,11 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
 
 
 def test_an_expired_link_says_so(fake_fulcra):
-    import fulcra_mcp.main as main
+    from fulcra_mcp.http_server.asgi import app
 
     ft._save_record("download_links", "old", {"grant_id": "g", "file_id": "f", "name": "a", "expires_at": time.time() - 1})
 
-    response = TestClient(main.app).get("/files/download/old")
+    response = TestClient(app).get("/files/download/old")
 
     assert response.status_code == 410 and "expired" in response.text
     assert not list((settings.state_path / "download_links").glob("*.json"))
@@ -616,7 +617,8 @@ async def test_upload_link_mode_refuses_content_and_local_servers(call, fake_ful
 @pytest.fixture
 def link_uploads(monkeypatch, put_chunks):
     """An upload link, with Fulcra's side faked: sessions and chunk storage."""
-    import fulcra_mcp.main as main
+    import fulcra_mcp.http_server.routes as routes
+    from fulcra_mcp.http_server.asgi import app
 
     sessions = []
 
@@ -625,10 +627,10 @@ def link_uploads(monkeypatch, put_chunks):
         return {"url": "https://storage.example/up", "file": dict(FILE, size=size)}
 
     monkeypatch.setattr(ft, "_create_upload_session", fake_session)
-    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id: object())
+    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: object())
     monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example")
     token = ft.make_upload_link("/reports/q3.xlsx", "grant-1").rsplit("/", 1)[1]
-    return TestClient(main.app), token, sessions
+    return TestClient(app), token, sessions
 
 
 def test_a_file_sent_to_an_upload_link_is_saved_in_chunks(link_uploads, put_chunks):
@@ -768,11 +770,11 @@ def test_an_upload_already_in_progress_is_refused(link_uploads, put_chunks):
 
 
 def test_an_expired_or_ended_upload_link_says_so(link_uploads, monkeypatch, put_chunks):
-    import fulcra_mcp.main as main
+    import fulcra_mcp.http_server.routes as routes
 
     client, token, _ = link_uploads
     unknown = client.put("/files/upload/not-a-token", content=b"abc")
-    monkeypatch.setattr(main, "fulcra_for_grant", lambda grant_id: None)
+    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: None)
     ended = client.put(f"/files/upload/{token}", content=b"abc")
 
     assert unknown.status_code == 410 and "expired" in unknown.text

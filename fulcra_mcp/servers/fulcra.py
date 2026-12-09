@@ -1,4 +1,4 @@
-"""Generic endpoint composition; standard tool registrations live in tools.py."""
+"""Generic endpoint composition; standard tool registrations live in the tools package."""
 
 from fastmcp import FastMCP
 from fastmcp.apps.config import UI_EXTENSION_ID

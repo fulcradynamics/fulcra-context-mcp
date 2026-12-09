@@ -9,7 +9,9 @@ import pytest
 from fastmcp import Client
 
 from fulcra_mcp import server_info
-from fulcra_mcp.main import app, mcp
+from fulcra_mcp.http_server.asgi import app
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 
 SERVER_JSON = json.loads(server_info.SERVER_JSON.read_text())
 

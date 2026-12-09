@@ -83,7 +83,8 @@ def test_uncertain_attempt_does_not_accept_expanded_audience(api):
 async def test_only_targeted_state_shares_stop_invitation_work(api, monkeypatch, grant):
     from fastmcp import Client
     from fulcra_mcp import tools
-    from fulcra_mcp.main import mcp
+    from fulcra_mcp.servers import all_servers
+    mcp = all_servers()["fulcra"]
     invitations.prepare(api, OUT)
     api.create_datashare.side_effect = None
     api.create_datashare.return_value = {}
@@ -101,7 +102,8 @@ async def test_only_targeted_state_shares_stop_invitation_work(api, monkeypatch,
 async def test_public_unrelated_narrow_shares_remain_allowed(api, monkeypatch, grant):
     from fastmcp import Client
     from fulcra_mcp import tools
-    from fulcra_mcp.main import mcp
+    from fulcra_mcp.servers import all_servers
+    mcp = all_servers()["fulcra"]
     invitations.prepare(api, OUT)
     api.catalog.append(dict(api.catalog[-1], id=STATE[:-1] + '8', name='Fulcra Contact Preferences'))
     api.create_datashare.side_effect = None

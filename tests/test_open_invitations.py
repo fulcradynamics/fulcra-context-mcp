@@ -103,7 +103,8 @@ def test_open_prefix_cannot_redeem_individual_code(api):
 async def test_open_mode_is_available_over_mcp(api, monkeypatch):
     from fastmcp import Client
     from fulcra_mcp import tools
-    from fulcra_mcp.main import mcp
+    from fulcra_mcp.servers import all_servers
+    mcp = all_servers()["fulcra"]
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     async with Client(mcp) as client:
         result = (await client.call_tool('prepare_agent_invitation',

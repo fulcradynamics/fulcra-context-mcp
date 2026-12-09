@@ -5,7 +5,9 @@ import pytest
 from fastmcp import Client
 from fulcra_api import connections
 from fulcra_mcp.channel_metadata import parse_metadata
-from fulcra_mcp.main import mcp, openai_mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
+openai_mcp = all_servers()["openai"]
 from test_invitation_lifecycle import accounts, call, OWN, PEER
 
 

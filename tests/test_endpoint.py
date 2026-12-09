@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
-from fulcra_mcp.main import mcp, openai_mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
+openai_mcp = all_servers()["openai"]
 
 
 async def contract(server):
@@ -156,7 +158,7 @@ async def test_capable_host_retains_resources_and_openai_is_isolated(app_capabil
 async def test_real_fastmcp_http_endpoint_discovery_and_call(tmp_path, path, mode, monkeypatch, app_capabilities):
     import httpx2
     from fastmcp.client.transports import StreamableHttpTransport
-    from fulcra_mcp.main import app
+    from fulcra_mcp.http_server.asgi import app
     from fulcra_mcp import tools
     from test_invitation_lifecycle import Account, OWN, PEER
     from test_stateless import mcp_client

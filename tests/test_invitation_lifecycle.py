@@ -10,7 +10,9 @@ import jsonschema
 from fastmcp import Client
 from fulcra_api import connections
 from fulcra_mcp import connection, tools
-from fulcra_mcp.main import mcp, openai_mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
+openai_mcp = all_servers()["openai"]
 
 OWN = '00000000-0000-4000-8000-000000000001'
 PEER = '00000000-0000-4000-8000-000000000002'

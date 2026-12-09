@@ -122,7 +122,8 @@ def test_schema_lowering_and_description_compaction():
 
 async def test_in_process_budget_and_essential_instructions():
     from fastmcp import Client
-    from fulcra_mcp.main import mcp
+    from fulcra_mcp.servers import all_servers
+    mcp = all_servers()["fulcra"]
     async with Client(mcp) as client:
         tools = await client.list_tools()
         instructions = client.instructions
