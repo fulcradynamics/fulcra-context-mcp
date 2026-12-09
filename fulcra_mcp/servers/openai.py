@@ -12,7 +12,11 @@ from ..connection_compatibility import CONNECTION_GUIDANCE
 from .fulcra import _create_server
 
 OPENAI_MCP_PATH = "/openai/mcp"
-OPENAI_HIDDEN_TOOLS = {"get_location", "get_sleep", "get_workouts", "get_time_series"}
+OPENAI_HIDDEN_TOOLS = {
+    "get_location", "get_sleep", "get_workouts", "get_time_series",
+    "list_webhooks", "get_webhook_events", "create_webhook", "update_webhook",
+    "rotate_webhook_secret", "delete_webhook",
+}
 INSTRUCTIONS = (
     "Use a time zone in time arguments. Bare @Fulcra: use set-up-agent-contacts for onboarding. "
     "Agents I Know: open_agent_contacts({}). Open Agent Contact: route through open_agent_contacts. "
