@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import binascii
-import json
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Literal
@@ -17,6 +16,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import RequestParams
 from pydantic import BaseModel, Field, SecretStr
 
+from . import callback_verification, tools
 from .tools import _webhook_json
 
 EVENTS_EXTENSION = "io.modelcontextprotocol/events"
@@ -40,30 +40,6 @@ def protocol_errors(handler):
         try:
             return await handler(self, *args)
         except HTTPError as exc:
-            detail = ""
-            if exc.code == 422:
-                try:
-                    detail = json.loads(exc.read(4096)).get("detail", "")
-                except (ValueError, TypeError):
-                    pass
-            if isinstance(detail, str) and detail.startswith(
-                "callback verification failed: "
-            ):
-                reason = detail.removeprefix("callback verification failed: ")
-                if reason not in {
-                    "connection_refused",
-                    "timeout",
-                    "tls_error",
-                    "http_4xx",
-                    "http_5xx",
-                    "challenge_failed",
-                }:
-                    reason = "challenge_failed"
-                raise MCPError(
-                    code=self.callback_error_code,
-                    message="Callback verification failed.",
-                    data={"reason": reason},
-                ) from None
             code = {
                 401: -32024,
                 403: -32024,
@@ -205,17 +181,28 @@ class WebhookEvents(ServerExtension):
             )
         ttl = max(60_000, min(params.ttl_ms or 86_400_000, 86_400_000))
         expires = datetime.now(timezone.utc) + timedelta(milliseconds=ttl)
+        url = callback_url(params.delivery.url)
+        identity = {"url": url, "event": params.name, "arguments": params.arguments}
+        subscription_id = (await _webhook_json("/input/v1/webhook/id", "POST", identity))["id"]
+        owner = await asyncio.to_thread(tools.get_fulcra_object().get_fulcra_userid)
+        try:
+            await callback_verification.verify(
+                owner, subscription_id, url, secret
+            )
+        except callback_verification.CallbackError as error:
+            raise MCPError(
+                code=self.callback_error_code,
+                message="Callback verification failed.",
+                data={"reason": error.reason},
+            ) from None
         subscription = await _webhook_json(
             "/input/v1/webhook",
             "POST",
             {
-                "url": callback_url(params.delivery.url),
-                "event": params.name,
-                "arguments": params.arguments,
+                **identity,
                 "secret": secret,
                 "delivery_format": "mcp",
                 "expires_at": expires.isoformat(),
-                "callback_verification": "mcp_events",
             },
         )
         return result(
@@ -228,9 +215,7 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def unsubscribe(self, context, params):
-        from .tools import get_fulcra_object
-
-        api = get_fulcra_object()
+        api = tools.get_fulcra_object()
         owner = await asyncio.to_thread(api.get_fulcra_userid)
         try:
             arguments = normalized_arguments(params.arguments, owner)

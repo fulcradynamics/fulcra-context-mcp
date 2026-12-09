@@ -9,8 +9,9 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 - Add webhook-only MCP Events discovery, subscribe/refresh and unsubscribe over
   the existing authenticated endpoints. Advertise `record.write` once with
   upstream filters, and isolate OpenAI capability/error compatibility.
-- Require input-service callback verification before activation. Subscriptions,
-  expiry and delivery remain upstream; no replay, poll/push or UI changes.
+- Verify callbacks with a signed challenge before subscribing, caching success
+  for an hour in the shared OAuth store. Subscriptions, expiry and delivery
+  remain upstream; no replay, poll/push or UI changes.
   See [Events](docs/events.md) for deployment requirements and limitations.
 
 ## 1.20.0 release notes

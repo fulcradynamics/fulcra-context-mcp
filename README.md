@@ -106,9 +106,10 @@ FULCRA_ENVIRONMENT=stdio uv run python scripts/simulate_tools.py --command "uv r
 
 Webhook-only `events/list`, `events/subscribe` and `events/unsubscribe` use the
 existing authenticated endpoints. The catalog contains `record.write` with
-upstream filters; OpenAI has a separate capability profile. Requires backend
-callback verification. See [Events](docs/events.md) for the lifecycle, deployment
-prerequisites and initial limitations. No poll or push delivery.
+upstream filters; OpenAI has a separate capability profile. Callbacks are
+verified with a signed challenge before subscribing. See [Events](docs/events.md)
+for the lifecycle, deployment prerequisites and initial limitations. No poll or
+push delivery.
 
 ## Bugs / Feature Requests
 

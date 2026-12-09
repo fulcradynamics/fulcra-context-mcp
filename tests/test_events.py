@@ -132,11 +132,27 @@ async def test_event_advertisement_is_endpoint_specific(factory, version):
         assert "events" not in caps
 
 
+@pytest.fixture
+def verified(monkeypatch):
+    """Record callback verifications instead of sending challenges."""
+    from fulcra_mcp import callback_verification
+
+    calls = []
+
+    async def verify(*args):
+        calls.append(args)
+
+    monkeypatch.setattr(callback_verification, "verify", verify)
+    return calls
+
+
 @pytest.mark.parametrize("factory", [create_server, create_openai_server])
-async def test_subscribe_uses_backend_verification_and_persistent_expiry(
-    fake_fulcra, factory
+async def test_subscribe_verifies_callback_before_creating(
+    fake_fulcra, factory, verified
 ):
     import base64
+
+    from conftest import FAKE_USER_ID
 
     secret = "whsec_" + base64.b64encode(b"x" * 32).decode()
     saved = {}
@@ -145,6 +161,10 @@ async def test_subscribe_uses_backend_verification_and_persistent_expiry(
         if path.endswith("/events"):
             return json.dumps(CATALOG).encode()
         assert method == "POST"
+        if path.endswith("/id"):
+            assert not verified
+            return json.dumps({"id": "11111111-1111-4111-8111-111111111111"}).encode()
+        assert verified
         saved.update(data)
         return json.dumps(
             {
@@ -172,10 +192,15 @@ async def test_subscribe_uses_backend_verification_and_persistent_expiry(
     assert subscribed["id"] == "11111111-1111-4111-8111-111111111111"
     assert subscribed["refreshBefore"] == saved["expires_at"]
     assert subscribed["cursor"] is None and subscribed["truncated"] is False
-    assert (
-        saved["callback_verification"] == "mcp_events"
-        and saved["delivery_format"] == "mcp"
-    )
+    assert verified == [
+        (
+            FAKE_USER_ID,
+            "11111111-1111-4111-8111-111111111111",
+            "https://example.com/callback",
+            secret,
+        )
+    ]
+    assert saved["delivery_format"] == "mcp" and "callback_verification" not in saved
     assert saved["arguments"] == {"data_types": ["Event/example"]}
     assert saved["secret"] == secret and secret not in json.dumps(subscribed)
 
@@ -222,18 +247,22 @@ async def test_unsubscribe_resolves_owned_tuple_with_normalized_filters(
 @pytest.mark.parametrize(
     "factory,code", [(create_server, -32027), (create_openai_server, -32015)]
 )
-async def test_callback_errors_use_profile_codes_without_response_or_secret(
-    fake_fulcra, factory, code
+async def test_callback_errors_use_profile_codes_without_creating(
+    fake_fulcra, factory, code, monkeypatch
 ):
     import base64
 
-    from conftest import http_error
+    from fulcra_mcp import callback_verification
     from mcp.shared.exceptions import MCPError
 
+    async def verify(*args):
+        raise callback_verification.CallbackError("challenge_failed")
+
+    monkeypatch.setattr(callback_verification, "verify", verify)
     secret = "whsec_" + base64.b64encode(b"z" * 32).decode()
     fake_fulcra.fulcra_api.side_effect = [
         json.dumps(CATALOG).encode(),
-        http_error(422, b'{"detail":"callback verification failed: challenge_failed"}'),
+        json.dumps({"id": "11111111-1111-4111-8111-111111111111"}).encode(),
     ]
     async with Client(factory()) as client:
         with pytest.raises(MCPError) as error:
@@ -252,6 +281,7 @@ async def test_callback_errors_use_profile_codes_without_response_or_secret(
     assert error.value.code == code
     assert error.value.data == {"reason": "challenge_failed"}
     assert secret not in str(error.value)
+    assert fake_fulcra.fulcra_api.call_count == 2
 
 
 @pytest.mark.parametrize("method", ["events/poll", "events/stream"])
@@ -282,7 +312,7 @@ async def test_hosted_event_methods_require_auth(method, path):
     assert response.status_code == 401
 
 
-async def test_backend_rejection_of_verification_is_reported(fake_fulcra):
+async def test_backend_rejection_of_subscription_is_reported(fake_fulcra, verified):
     import base64
     import io
     from urllib.error import HTTPError
@@ -291,6 +321,7 @@ async def test_backend_rejection_of_verification_is_reported(fake_fulcra):
 
     fake_fulcra.fulcra_api.side_effect = [
         json.dumps(CATALOG).encode(),
+        json.dumps({"id": "11111111-1111-4111-8111-111111111111"}).encode(),
         HTTPError(
             "https://example.com", 422, "Unsupported option", {}, io.BytesIO(b"{}")
         ),
@@ -312,6 +343,7 @@ async def test_backend_rejection_of_verification_is_reported(fake_fulcra):
     assert error.value.code == -32602
     assert [c.kwargs["method"] for c in fake_fulcra.fulcra_api.call_args_list] == [
         "GET",
+        "POST",
         "POST",
     ]
 

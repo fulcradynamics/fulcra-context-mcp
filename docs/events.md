@@ -26,11 +26,11 @@ This initial adapter does not claim complete extension conformance.
 
 `events/subscribe` takes the event `name`, filter `arguments`, and
 `delivery: {mode: "webhook", url, secret}`. Require HTTPS without URL credentials
-or fragments, and a `whsec_` secret encoding 24–64 bytes. The backend checks
-filters and data access and verifies a signed, single-use challenge **before**
-persisting an active subscription. It selects `callback_verification: "mcp_events"`
-on creation; ordinary API clients default to `"none"`. Unsupported creation
-options are rejected by the backend; there is no separate capability preflight.
+or fragments, and a `whsec_` secret encoding 24–64 bytes. Before creating the
+subscription, the server asks input-service for the ID it would have
+(`POST /input/v1/webhook/id`) and verifies the callback with a signed,
+single-use challenge carrying that ID; the backend then checks filters and data
+access on creation.
 
 Subscriptions, signing keys, expiry, canonical identity and delivery retries
 remain in input-service. The response uses its actual ID and expiry, not local
@@ -46,32 +46,35 @@ compares the upstream's normalized set-valued filters and deletes the matching
 subscription. A missing match returns `NotFound`.
 
 Delivery remains input-service's signed HTTPS POST via its existing Cloud Tasks
-queue. Callback verification uses that same restricted HTTP client. Successful
-verification is cached for one hour per owner, URL and signing secret within each
-input-service instance; changing filters does not cause another challenge during
-that window, but a new signing secret does.
+queue. Verification (`callback_verification.py`) signs like delivery and is
+restricted the same way: it resolves the host, refuses non-public addresses,
+connects to the checked address, and follows no redirects or proxies. Successful
+verification is cached for one hour per owner, URL and signing secret in the
+OAuth state store (Valkey when hosted, shared by all instances); changing
+filters does not cause another challenge during that window, but a new signing
+secret does.
 
 ## Deployment and remaining limitations
 
-Deploy input-service's callback-verification support before using subscriptions.
-The existing network-origin SSRF risk for internal Cloud Run destinations is
-**not fixed here**: isolate both verification and final delivery from the VPC
-before treating arbitrary callback URLs as production-safe.
+Deploy input-service's subscription-ID endpoint before using subscriptions.
+The network-origin SSRF risk for internal Cloud Run destinations (public
+hostnames that accept VPC traffic) is **not fixed here**: isolate both
+verification and final delivery from the VPC before treating arbitrary callback
+URLs as production-safe.
 
 Deliberately deferred: replay/poll/push, list-change notifications, webhook
 termination notices on access revocation, delivery-status telemetry, overlapping
-old/new key signatures during rotation, and shared verification caching,
-concurrent-challenge coalescing and destination rate limits. The backend still
+old/new key signatures during rotation, concurrent-challenge coalescing and
+destination rate limits. The backend still
 rechecks data access at delivery and drops unauthorized deliveries; it does not
 yet send a standard `terminated` control envelope. Actual native ChatGPT
 subscription/agent activation remains an acceptance step, separate from tests.
 
 ## Tests
 
-- `uv run pytest tests/test_events.py tests/test_webhook_tools.py tests/test_endpoint.py tests/test_openai_endpoint.py`
-  exercises actual SDK protocol dispatch, raw HTTP capability responses and
-  hosted authentication rejection, with offline upstream responses.
-- input-service's PostgreSQL-backed webhook tests exercise signed callback
-  verification, refresh, queue dispatch, actual local HTTP delivery and deletion.
-  Receiver tests intentionally inject a loopback-capable client; production uses
-  its existing non-public-address rejection and disabled redirects/proxies.
+- `uv run pytest tests/test_events.py tests/test_callback_verification.py tests/test_webhook_tools.py tests/test_endpoint.py tests/test_openai_endpoint.py`
+  exercises actual SDK protocol dispatch, raw HTTP capability responses,
+  hosted authentication rejection, and signed challenges, caching and address
+  checks against an offline receiver.
+- input-service's PostgreSQL-backed webhook tests exercise subscription IDs,
+  refresh, queue dispatch, actual local HTTP delivery and deletion.
