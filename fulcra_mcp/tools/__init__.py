@@ -754,9 +754,8 @@ def record_data(
             out and one is generated. To retry a send whose outcome is
             unknown, pass the id from the first attempt: a record sent again
             with the same id is stored as the same record, not a second one.
-        delivery: Defaults to immediate for v1 records (including webhook events),
-            batch for legacy annotations. Use batch to defer ingestion without
-            webhook events. Immediate requires a v1 data type.
+        delivery: Defaults to immediate for v1 records to trigger webhook events.
+            Immediate requires a v1 data type.
     Returns:
         Confirmation including the upload ID and the recorded fields.
     """
