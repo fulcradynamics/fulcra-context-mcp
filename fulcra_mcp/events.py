@@ -154,7 +154,7 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def subscribe(self, context, params):
-        catalog = await _webhook_json("/input/v1/webhook/events")
+        catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
         event = next(
             (e for e in catalog if e["event"] == params.name == "record.write"), None
         )
@@ -183,19 +183,22 @@ class WebhookEvents(ServerExtension):
         expires = datetime.now(timezone.utc) + timedelta(milliseconds=ttl)
         url = callback_url(params.delivery.url)
         identity = {"url": url, "event": params.name, "arguments": params.arguments}
-        subscription_id = (await _webhook_json("/input/v1/webhook/id", "POST", identity))["id"]
+        subscription_id = (
+            await asyncio.to_thread(
+                _webhook_json, "/input/v1/webhook/id", "POST", identity
+            )
+        )["id"]
         owner = await asyncio.to_thread(tools.get_fulcra_object().get_fulcra_userid)
         try:
-            await callback_verification.verify(
-                owner, subscription_id, url, secret
-            )
+            await callback_verification.verify(owner, subscription_id, url, secret)
         except callback_verification.CallbackError as error:
             raise MCPError(
                 code=self.callback_error_code,
                 message="Callback verification failed.",
                 data={"reason": error.reason},
             ) from None
-        subscription = await _webhook_json(
+        subscription = await asyncio.to_thread(
+            _webhook_json,
             "/input/v1/webhook",
             "POST",
             {
@@ -224,7 +227,7 @@ class WebhookEvents(ServerExtension):
                 code=-32602, message="Invalid event filter arguments."
             ) from None
         url = callback_url(params.delivery.url)
-        subscriptions = await _webhook_json("/input/v1/webhook")
+        subscriptions = await asyncio.to_thread(_webhook_json, "/input/v1/webhook")
         subscription = next(
             (
                 s
@@ -249,7 +252,7 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def list_events(self, context, params):
-        catalog = await _webhook_json("/input/v1/webhook/events")
+        catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
         return result(
             context,
             events=[
