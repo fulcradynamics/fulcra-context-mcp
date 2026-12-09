@@ -123,6 +123,7 @@ async def test_login_goes_to_auth0_for_a_refreshable_fulcra_api_token(login_prox
     assert query["redirect_uri"] == [f"{ORIGIN}/callback"]
     assert query["client_id"] == ["test-client"]
     assert query["audience"] == ["https://api.example/"]
+    assert query["screen_hint"] == ["signup"]
     assert set(query["scope"][0].split()) >= {"openid", "profile", "email", "offline_access"}
     assert query["code_challenge_method"] == ["S256"]
     # Auth0 would take a resource as the API to issue for, over the audience.
