@@ -218,13 +218,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.issue.number }}
         run: |
+          set -o pipefail
           head_sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
           echo "short_sha=${head_sha::7}" >> "$GITHUB_OUTPUT"
 
-          # Runs are returned newest first; a re-run of the same commit wins.
-          result="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_sha&event=pull_request&per_page=1" \
-            --jq '.workflow_runs[0] | if . == null then "missing" else (.conclusion // .status) end')"
+          # Same-second runs can arrive out of order. Select by workflow run
+          # number across all pages, then require that newest run to succeed.
+          result="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$head_sha&event=pull_request&per_page=100" --paginate \
+            | jq -sr 'map(.workflow_runs[]) | max_by(.run_number) | if . == null then "missing" else (.conclusion // .status) end')"
           if [ "$result" != "success" ]; then
             echo "reason=CI for \`${head_sha::7}\` is not green (\`$result\`)." >> "$GITHUB_OUTPUT"
             echo "::error::CI for $head_sha is $result"
