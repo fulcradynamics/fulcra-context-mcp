@@ -4,6 +4,27 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.21.0 release notes
+
+- Add webhook-only MCP Events discovery, subscribe/refresh and unsubscribe over
+  the existing authenticated endpoints. Advertise `record.write` once with
+  upstream filters, and isolate OpenAI capability/error compatibility.
+- Verify callbacks with a signed challenge before subscribing, caching success
+  for an hour in the shared OAuth store. Subscriptions, expiry and delivery
+  remain upstream; no replay, poll/push or UI changes.
+  See [Events](docs/events.md) for deployment requirements and limitations.
+
+## 1.20.0 release notes
+
+- Match CLI record delivery: single v1 records default to immediate, with an
+  optional `delivery` override; legacy annotations retain batch delivery.
+  Agent-message sends use immediate delivery too, enabling record webhooks.
+- Add webhook event discovery, listing, creation, explicit secret updates,
+  secret rotation and deletion on standard, Claude and Hermes endpoints.
+  Creation and rotation return the effective signing secret after success.
+  No expiry or delivery-format inputs or UI changes. OpenAI excludes the management
+  tools; native MCP Events integration is separate work.
+
 ## 1.19.20 release notes
 
 - Contacts UI v86: with no sender name chosen and no single earlier one in the

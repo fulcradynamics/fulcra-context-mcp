@@ -15,9 +15,13 @@ def connected(monkeypatch):
     monkeypatch.setattr(tools.records, 'get_records', own_records)
     return api
 
-async def test_sends_on_your_channel_and_reports_verified_id(call, connected):
+async def test_sends_on_your_channel_and_reports_verified_id(call, connected, monkeypatch):
+    from unittest.mock import Mock
+    upload = Mock(wraps=connected.record_data_type)
+    monkeypatch.setattr(connected, 'record_data_type', upload)
     result = json.loads(await call('send_agent_message', dict(connection=PEER, sender='a', body='hello', record_id=MID)))
     assert result['status'] == 'posted' and result['mid'] == MID
+    assert upload.call_args.kwargs == {'delivery': 'immediate'}
     assert connected.writes[0]['id'] == MID
     assert connected.writes[0]['body'] == 'hello'
 
@@ -30,8 +34,8 @@ async def test_same_id_with_different_fields_is_posted_once(call, connected, pre
         connected.rows = [observed]
     else:
         upload = connected.record_data_type
-        def upload_with_different_readback(*args):
-            result = upload(*args)
+        def upload_with_different_readback(*args, **kwargs):
+            result = upload(*args, **kwargs)
             assert connected.writes == [record]
             connected.rows = [observed]
             return result

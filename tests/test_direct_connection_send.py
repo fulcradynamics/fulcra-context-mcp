@@ -25,8 +25,9 @@ def backend(fake_fulcra, monkeypatch):
     fake_fulcra.validate_records.return_value = []
     rows = []
     monkeypatch.setattr(tools.records, 'get_records', lambda api, entry, start, end: deepcopy(rows))
-    def write(target, data, version):
+    def write(target, data, version, *, delivery=None):
         assert target == OUTBOX and version == 'v1'
+        assert delivery == 'immediate'
         rows.extend(data)
         return {'upload_id': 'synthetic'}
     fake_fulcra.record_data_type.side_effect = write
@@ -117,7 +118,7 @@ async def test_refuses_unsafe_or_ambiguous_target(call, backend, case):
 @pytest.mark.parametrize('failure', ['write', 'missing', 'readback'])
 async def test_uncertainty_never_claims_posted_or_delivered(call, backend, monkeypatch, failure):
     fake, _ = backend
-    fake.record_data_type.side_effect = RuntimeError('synthetic') if failure == 'write' else lambda *args: {}
+    fake.record_data_type.side_effect = RuntimeError('synthetic') if failure == 'write' else lambda *args, **kwargs: {}
     if failure == 'readback':
         reads = iter([[], RuntimeError('synthetic')])
         def read(*args):

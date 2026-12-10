@@ -55,7 +55,9 @@ def _create_server(instructions, tool_provider, endpoint: str) -> FastMCP:
 
 def create_server(endpoint: str = "default") -> FastMCP:
     """Build the default MCP endpoint, also used for stdio."""
+    from ..events import WebhookEvents
     server = _create_server(INSTRUCTIONS, FastMCPProvider(tools.tools_mcp), endpoint)
+    server.add_extension(WebhookEvents())
     server.add_middleware(InvitationsFirst())
     server.add_middleware(ContactAppSupport())
     return server
