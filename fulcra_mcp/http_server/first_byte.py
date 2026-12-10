@@ -10,12 +10,12 @@ it is the time to the file's first chunk. It is the latency as the server
 sees it, from the request's arrival to handing the content over to be sent;
 Cloud Run's queueing, cold starts and the network are outside it.
 
-Recorded as the ``http.server.time_to_first_byte`` histogram (seconds),
-labeled with ``http.request.method``, ``http.route`` (the matched route's
-template, e.g. ``/files/download/{token}``; absent when nothing matched),
-``http.response.status_code``, and for MCP requests ``mcp.method.name``,
-``gen_ai.tool.name`` (tool calls) and ``error.type`` (failures). A response
-without a body (a 401's bare challenge, a 202, a HEAD) isn't recorded;
+Recorded as the ``http.server.request.time_to_first_body_byte`` histogram
+(seconds), labeled with ``http.request.method``, ``http.route`` (the matched
+route's template, e.g. ``/files/download/{token}``; absent when nothing
+matched), ``http.response.status_code``, and for MCP requests
+``mcp.method.name``, ``gen_ai.tool.name`` (tool calls) and ``error.type``
+(failures). A response without a body (a 401's bare challenge, a 202, a HEAD) isn't recorded;
 FastAPI's ``http.server.request.duration`` still counts those.
 """
 
@@ -28,7 +28,7 @@ from opentelemetry.metrics import MeterProvider
 from starlette.routing import Match, Mount
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-METRIC = "http.server.time_to_first_byte"
+METRIC = "http.server.request.time_to_first_body_byte"
 # The MCP semantic conventions' boundaries for mcp.server.operation.duration.
 BUCKETS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300)
 
