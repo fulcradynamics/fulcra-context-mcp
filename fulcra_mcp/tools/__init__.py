@@ -1,9 +1,11 @@
+import asyncio
 import base64
 import codecs
 from datetime import datetime
 import functools
 import json
 import re
+import secrets
 import urllib.error
 import urllib.parse
 from enum import Enum
@@ -16,7 +18,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fulcra_api import connections, data_type_management, records
 from mcp.server.auth.middleware.auth_context import get_access_token
-from pydantic import AfterValidator
+from pydantic import AfterValidator, Field
 
 from ..compact_tools import CompactTools
 from ..credentials import get_fulcra_object
@@ -726,6 +728,7 @@ def record_data(
     tags: list[str] | None = None,
     fields: dict[str, Any] | None = None,
     record_id: str | None = None,
+    delivery: Literal["immediate", "batch"] | None = None,
 ) -> str:
     """Record a single record for a recordable data type.
 
@@ -752,6 +755,8 @@ def record_data(
             out and one is generated. To retry a send whose outcome is
             unknown, pass the id from the first attempt: a record sent again
             with the same id is stored as the same record, not a second one.
+        delivery: Defaults to immediate for v1 records to trigger webhook events.
+            Immediate requires a v1 data type.
     Returns:
         Confirmation including the upload ID and the recorded fields.
     """
@@ -785,6 +790,8 @@ def record_data(
         return "end_time must not be before start_time."
 
     api_version = entry["api_version"]
+    if delivery == "immediate" and api_version != "v1":
+        return "Immediate delivery is only supported for v1 data types."
     if record_id is not None:
         if api_version != "v1":
             return f"record_id applies only to v1 data types; {data_type!r} is {api_version}."
@@ -865,7 +872,10 @@ def record_data(
             hint = " This type records a time range; pass both start_time and end_time."
         return f"Record is not valid for {data_type}: {error_msg}.{hint}"
 
-    resp = fulcra.record_data_type(target_type, [record], api_version)
+    if delivery is None:
+        delivery = "immediate" if is_v1 else "batch"
+    delivery_options = {"delivery": "immediate"} if delivery == "immediate" else {}
+    resp = fulcra.record_data_type(target_type, [record], api_version, **delivery_options)
     with_id = f" with id {record['id']}" if "id" in record else ""
     return (
         f"Recorded 1 {data_type} record{with_id} (upload ID {resp.get('upload_id')}): "
@@ -2388,6 +2398,117 @@ def _data_type_not_shared_message(
         f"User {fulcra_userid} shares data with this user, but not {data_type!r} "
         "(or no longer). list_shares(direction=\"incoming\") shows what they share."
     )
+
+
+WebhookSecret = Annotated[str, Field(min_length=24, max_length=256)]
+
+
+def _webhook_json(path: str, method: str = "GET", body: dict | None = None):
+    response = get_fulcra_object().fulcra_api(path, method=method, data=body)
+    return json.loads(response)
+
+
+@tools_mcp.tool(annotations={"title": "List Webhooks", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
+@_friendly_http_errors
+def list_webhooks() -> str:
+    """List your webhook subscriptions and their IDs; signing secrets are never returned.
+
+    Use an ID with update_webhook, rotate_webhook_secret or delete_webhook.
+    For record.write, arguments.fulcra_userid identifies another user's records;
+    the top-level fulcra_userid is the subscription owner.
+    """
+    return json.dumps(_webhook_json("/input/v1/webhook"))
+
+
+@tools_mcp.tool(annotations={"title": "Get Webhook Events", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
+@_friendly_http_errors
+def get_webhook_events() -> str:
+    """Discover subscribable events, descriptions and event-specific argument schemas.
+
+    Pass an event's name to create_webhook. Its arguments field is a JSON Schema:
+    supply a matching JSON object as create_webhook.arguments, not the schema
+    itself. This lists event definitions, not past events or deliveries.
+    """
+    return json.dumps(_webhook_json("/input/v1/webhook/events"))
+
+
+@tools_mcp.tool(annotations={"title": "Create Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
+@_friendly_http_errors
+def create_webhook(
+    url: str,
+    event: str,
+    arguments: dict[str, Any] | None = None,
+    secret: WebhookSecret | None = None,
+) -> str:
+    """Subscribe to authorized event deliveries at an HTTPS endpoint.
+
+    Use get_webhook_events to choose an event and construct matching arguments.
+    Reusing the same URL/event/arguments refreshes the subscription and replaces
+    its signing secret. The API validates event-specific filters and permissions.
+    Returns the subscription plus its effective secret; save it securely because
+    subsequent reads omit it. No event delivery is verified by this operation.
+
+    Args:
+        url: User-authorized HTTPS endpoint that will receive event data.
+        event: Event name from get_webhook_events.
+        arguments: Filter object matching that event's arguments schema, not the schema itself.
+        secret: Optional signing secret, 24–256 characters; securely generated if omitted.
+    """
+    body: dict = {
+        "url": url,
+        "event": event,
+        "secret": secret if secret is not None else secrets.token_urlsafe(32),
+    }
+    if arguments is not None:
+        body["arguments"] = arguments
+    result = _webhook_json("/input/v1/webhook", "POST", body)
+    return json.dumps({**result, "secret": body["secret"]})
+
+
+@tools_mcp.tool(annotations={"title": "Update Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
+@_friendly_http_errors
+def update_webhook(webhook_id: UUID, secret: WebhookSecret) -> str:
+    """Set a subscription's signing secret; all other fields remain unchanged.
+
+    Update the receiving endpoint to use this secret for signature verification.
+    The old secret is replaced immediately. Use rotate_webhook_secret instead
+    to generate one securely. Returns the subscription without its secret.
+
+    Args:
+        webhook_id: Subscription ID from list_webhooks.
+        secret: New signing secret, 24–256 characters.
+    """
+    result = _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
+    return json.dumps(result)
+
+
+@tools_mcp.tool(annotations={"title": "Rotate Webhook Secret", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
+@_friendly_http_errors
+def rotate_webhook_secret(webhook_id: UUID) -> str:
+    """Generate and set a secure signing secret, changing no other fields.
+
+    Returns the subscription plus its new secret only after a successful update.
+    Save it securely and update the receiving endpoint's signature verifier:
+    the old secret is replaced immediately. Subsequent reads omit secrets.
+
+    Args:
+        webhook_id: Subscription ID from list_webhooks.
+    """
+    secret = secrets.token_urlsafe(32)
+    result = _webhook_json(f"/input/v1/webhook/{webhook_id}", "PATCH", {"secret": secret})
+    return json.dumps({**result, "secret": secret})
+
+
+@tools_mcp.tool(annotations={"title": "Delete Webhook", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
+@_friendly_http_errors
+def delete_webhook(webhook_id: UUID) -> str:
+    """Permanently delete an authorized webhook subscription; cannot be undone.
+
+    Args:
+        webhook_id: Subscription ID from list_webhooks.
+    """
+    get_fulcra_object().fulcra_api(f"/input/v1/webhook/{webhook_id}", method="DELETE")
+    return json.dumps({"id": str(webhook_id), "deleted": True})
 
 
 @tools_mcp.tool(annotations={"title": "Create Share", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})

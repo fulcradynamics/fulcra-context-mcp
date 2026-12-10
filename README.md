@@ -2,10 +2,9 @@
 
 <!-- mcp-name: com.fulcradynamics/context -->
 
-
 This is an MCP server that provides tools and resources to call the Fulcra API using [`fulcra-api`](https://github.com/fulcradynamics/fulcra-api-python).
 
-There is a public instance of this server running at `https://mcp.fulcradynamics.com/mcp`. The OpenAI plugin connects to `https://mcp.fulcradynamics.com/openai/mcp`, which serves the same tools except `get_location`, `get_sleep`, `get_workouts` and `get_time_series`. Claude's connector and plugin connect to `https://mcp.fulcradynamics.com/claude/mcp`: the `/mcp` tools without those four, with the contact panels always offered. The Hermes plugin connects to `https://mcp.fulcradynamics.com/hermes/mcp`, currently the same as `/mcp`.  See [https://docs.fulcradynamics.com/](https://docs.fulcradynamics.com/) to get started quickly.  This repo is primarily for users who need to run the server locally, want to see under the hood, or want to help contribute.
+There is a public instance of this server running at `https://mcp.fulcradynamics.com/mcp`. The OpenAI plugin connects to `https://mcp.fulcradynamics.com/openai/mcp`, which excludes webhook management and `get_location`, `get_sleep`, `get_workouts` and `get_time_series`. Claude's connector and plugin connect to `https://mcp.fulcradynamics.com/claude/mcp`: the `/mcp` tools without those four data tools, with the contact panels always offered. The Hermes plugin connects to `https://mcp.fulcradynamics.com/hermes/mcp`, currently the same as `/mcp`. See [https://docs.fulcradynamics.com/](https://docs.fulcradynamics.com/) to get started quickly. This repo is primarily for users who need to run the server locally, want to see under the hood, or want to help contribute.
 
 `fulcra-context-mcp` runs it as a local MCP server using the stdio transport.  `python -m fulcra_mcp.http_server`, with `FULCRA_ENVIRONMENT` set to a hosted environment (anything but `stdio`), runs it as a remote server using the Streamable HTTP transport.  It handles the OAuth2 callback, but doesn't leak the exchanged tokens to MCP clients.  Instead, it maintains a mapping table and runs its own OAuth2 service between MCP clients.
 
@@ -58,6 +57,34 @@ metadata tools include:
 
 App-only implementation tools are not part of the public model-facing reference.
 
+### Record delivery
+
+Like the CLI, `record_data` defaults to immediate delivery for a single v1
+record, including user-defined Event and Metric records. Immediate delivery
+emits `record.write` events for matching webhook subscriptions as well as normal
+ingestion. Set `delivery="batch"` to defer ingestion without webhook events.
+Legacy annotations default to batch; `delivery="immediate"` requires v1.
+Agent-message sends also use immediate delivery; posted still means own
+readback, not peer receipt or webhook-delivery confirmation.
+
+### Webhook management
+
+On the standard, Claude and Hermes endpoints (and local stdio), use
+`get_webhook_events` to discover event names and their argument JSON Schemas,
+then `create_webhook` with `url`, `event`, optional `arguments` and `secret`.
+Supply a matching filter object, not the schema itself. The API validates filters and access to
+another user's shared records. Only subscribe to delivery URLs the user authorizes.
+
+`list_webhooks` returns subscriptions and IDs, but never their signing secrets.
+Use an ID as `webhook_id` with `update_webhook` (requires `secret`),
+`rotate_webhook_secret` or `delete_webhook`.
+Creation securely generates a secret when omitted; rotation always generates
+one. Both return the effective secret after success: save it securely and update
+the receiver's signature verifier. The previous secret is replaced immediately.
+Creating the same URL/event/arguments refreshes the existing subscription and
+replaces its secret too. Updates and rotation change only the secret; deletion
+is permanent. Expiry and delivery-format controls are not exposed.
+
 ### Debugging / Developer Tools
 
 - [Local MCP variants and secure tunnels](docs/local-tunnel.md): run the standard, OpenAI, or Claude server over stdio with local test credentials; includes exact tunnel profile commands.
@@ -73,6 +100,15 @@ While developing locally, the `scripts/simulate_tools.py` script simulates what 
 ```
 FULCRA_ENVIRONMENT=stdio uv run python scripts/simulate_tools.py --command "uv run fulcra-context-mcp"
 ```
+
+## MCP Events
+
+Webhook-only `events/list`, `events/subscribe` and `events/unsubscribe` use the
+existing authenticated endpoints. The catalog contains `record.write` with
+upstream filters; OpenAI has a separate capability profile. Callbacks are
+verified with a signed challenge before subscribing. See [Events](docs/events.md)
+for the lifecycle, deployment prerequisites and initial limitations. No poll or
+push delivery.
 
 ## Bugs / Feature Requests
 

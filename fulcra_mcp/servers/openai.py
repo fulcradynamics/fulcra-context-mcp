@@ -2,6 +2,7 @@
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers import FastMCPProvider
 from fastmcp.server.transforms import ToolTransform, Transform, Visibility
 from fastmcp.tools.tool_transform import ToolTransformConfig
@@ -12,7 +13,11 @@ from ..connection_compatibility import CONNECTION_GUIDANCE
 from .fulcra import _create_server
 
 OPENAI_MCP_PATH = "/openai/mcp"
-OPENAI_HIDDEN_TOOLS = {"get_location", "get_sleep", "get_workouts", "get_time_series"}
+OPENAI_HIDDEN_TOOLS = {
+    "get_location", "get_sleep", "get_workouts", "get_time_series",
+    "list_webhooks", "get_webhook_events", "create_webhook", "update_webhook",
+    "rotate_webhook_secret", "delete_webhook",
+}
 INSTRUCTIONS = (
     "Use a time zone in time arguments. Bare @Fulcra: use set-up-agent-contacts for onboarding. "
     "Agents I Know: open_agent_contacts({}). Open Agent Contact: route through open_agent_contacts. "
@@ -110,6 +115,21 @@ def match_agent_invitations() -> dict:
     return match(tools.get_fulcra_object())
 
 
+class OpenAIEvents(Middleware):
+    """OpenAI advertises bare events rather than the namespaced extension."""
+    async def advertise(self, context, call_next):
+        from ..events import EVENTS_EXTENSION
+        response = await call_next(context)
+        response = response.model_dump(by_alias=True, exclude_none=True)
+        capabilities = response['capabilities']
+        capabilities.get('extensions', {}).pop(EVENTS_EXTENSION, None)
+        capabilities['events'] = {}
+        return response
+
+    on_initialize = advertise
+    on_discover = advertise
+
+
 def create_server():
     """Compose shared tools with frozen OpenAI invitations and sharing wording."""
     provider = FastMCPProvider(tools.tools_mcp)
@@ -123,6 +143,9 @@ def create_server():
             }
         )
     )
+    from ..events import WebhookEvents
     server = _create_server(INSTRUCTIONS, provider, "openai")
+    server.add_extension(WebhookEvents(protocol_versions=None, callback_error_code=-32015))
+    server.add_middleware(OpenAIEvents())
     server.add_transform(Visibility(False, names=OPENAI_HIDDEN_TOOLS))
     return server

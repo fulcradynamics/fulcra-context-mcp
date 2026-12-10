@@ -36,7 +36,7 @@ def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, pr
             from fulcra_api.connections import CHANNEL_FIELDS
             result = {'type': 'object', **CHANNEL_FIELDS, 'properties': {'id': {'type':'string'}, **CHANNEL_FIELDS['properties']}}
         elif url.path == '/ingest/v1/record/' + OUTBOX:
-            assert method == 'POST' and query == {'api_version': ['v1']}
+            assert method == 'POST' and query == {'api_version': ['v1'], 'delivery': ['immediate']}
             assert req.get_header('Content-type') == 'application/x-jsonl'
             batch = [json.loads(line) for line in req.data.decode().splitlines()]
             assert batch == [ENV]

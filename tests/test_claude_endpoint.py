@@ -11,7 +11,7 @@ import pytest
 from fulcra_mcp.servers.claude import CLAUDE_HIDDEN_TOOLS, CLAUDE_MCP_PATH
 from fulcra_mcp.servers.fulcra import APP_OPENERS, INSTRUCTIONS
 from fulcra_mcp.http_server.asgi import app
-from fulcra_mcp.servers.openai import OPENAI_MCP_PATH
+from fulcra_mcp.servers.openai import OPENAI_HIDDEN_TOOLS, OPENAI_MCP_PATH
 from test_stateless import INITIALIZE, TOOLS_LIST, mcp_client
 
 
@@ -36,7 +36,7 @@ async def test_claude_endpoint_tools(tmp_path):
     assert CLAUDE_HIDDEN_TOOLS <= native
     # /mcp hides the openers on stateless HTTP; Claude always lists them.
     assert set(claude) == (native - CLAUDE_HIDDEN_TOOLS) | APP_OPENERS
-    assert set(claude) == openai | {'accept_agent_invitation'}
+    assert set(claude) == openai | {'accept_agent_invitation'} | (OPENAI_HIDDEN_TOOLS - CLAUDE_HIDDEN_TOOLS)
     for name in ('create_agent_invitation', 'accept_agent_invitation', 'match_agent_invitations'):
         assert set(claude[name]['_meta']['ui']['visibility']) == {'model', 'app'}
     for name in ('prepare_agent_invitation', 'prepare_standing_agent_invitation'):

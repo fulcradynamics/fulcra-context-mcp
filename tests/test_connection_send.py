@@ -29,8 +29,9 @@ class API:
         return [dict(id=channel, fulcra_userid=fulcra_userid, api_version='v1', recordable=True,
                      description='connect-agents-with-anyone channel', record_spec={'type':'event'})]
     def validate_records(self, *args): return []
-    def record_data_type(self, channel, rows, version):
+    def record_data_type(self, channel, rows, version, *, delivery=None):
         assert channel == OUT and version == 'v1'
+        assert delivery == 'immediate'
         self.writes.append(deepcopy(rows[0]))
         if self.failure: raise self.failure
         self.rows = deepcopy(rows)
