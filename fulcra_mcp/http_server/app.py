@@ -17,6 +17,7 @@ from ..servers.hermes import HERMES_MCP_PATH
 from ..servers.openai import OPENAI_MCP_PATH
 from ..settings import settings
 from ..trace_context import TraceContextMiddleware, project_from_metadata
+from .first_byte import FirstByteTiming, RequestLabels
 from .middleware import (
     MCPErrorLoggingMiddleware,
     OpenAIWorkaroundMiddleware,
@@ -93,12 +94,16 @@ def create(servers: dict[str, FastMCP]) -> FastAPI:
     served in this mode; clients treat the 405 as "unsupported" per the MCP
     spec. None of our tools need it.
     """
+    telemetry = configure_telemetry()
+    meter_provider = telemetry.config.get("meter_provider")
+    if meter_provider is not None:
+        for name in dict.fromkeys(MOUNTS.values()):
+            servers[name].add_middleware(RequestLabels())
+
     asgi_apps = {
         name: servers[name].http_app(path="/", middleware=CORS_MIDDLEWARE, stateless_http=True)
         for name in dict.fromkeys(MOUNTS.values())
     }
-
-    telemetry = configure_telemetry()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -125,6 +130,9 @@ def create(servers: dict[str, FastMCP]) -> FastAPI:
     )
     app.add_middleware(MCPErrorLoggingMiddleware, paths=MCP_PATHS)
     app.add_middleware(PathFormChallengeMiddleware, paths=MCP_RESOURCE_PATHS)
+    if meter_provider is not None:
+        # Outside the others, so its timing includes them.
+        app.add_middleware(FirstByteTiming, meter_provider=meter_provider)
     # Added last, so it is outermost and every line logged for a request carries
     # its trace. Only JSON logs reach Cloud Logging as structured entries.
     if settings.log_format == "json":
