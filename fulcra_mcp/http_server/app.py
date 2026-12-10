@@ -2,6 +2,7 @@
 
 from contextlib import AsyncExitStack, asynccontextmanager
 
+import anyio.to_thread
 import uvicorn
 from fastapi import FastAPI
 from fastmcp import FastMCP
@@ -22,6 +23,7 @@ from .middleware import (
     PathFormChallengeMiddleware,
 )
 from .routes import router
+from .telemetry import configure as configure_telemetry
 
 # Mount path -> server name, most specific first; "/" must stay last.
 MOUNTS = {
@@ -96,14 +98,20 @@ def create(servers: dict[str, FastMCP]) -> FastAPI:
         for name in dict.fromkeys(MOUNTS.values())
     }
 
+    telemetry = configure_telemetry()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        async with AsyncExitStack() as stack:
-            for asgi_app in asgi_apps.values():
-                await stack.enter_async_context(asgi_app.lifespan(app))
-            yield
+        try:
+            async with AsyncExitStack() as stack:
+                for asgi_app in asgi_apps.values():
+                    await stack.enter_async_context(asgi_app.lifespan(app))
+                yield
+        finally:
+            # Flush pending spans and metrics before Cloud Run stops the instance.
+            await anyio.to_thread.run_sync(telemetry.shutdown)
 
-    app = FastAPI(lifespan=lifespan, debug=True)
+    app = FastAPI(lifespan=lifespan, debug=True, telemetry=telemetry.config)
     # Explicit routes before the mounts, which would otherwise match first.
     app.include_router(router)
     app.router.routes.extend(_protected_resource_routes())

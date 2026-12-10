@@ -720,14 +720,11 @@ version = "1.19.20"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
-    { name = "fastapi", extra = ["standard"] },
     { name = "fastmcp" },
     { name = "fulcra-api" },
-    { name = "google-cloud-storage" },
     { name = "httpx" },
     { name = "mcp", extra = ["cli"] },
     { name = "openpyxl" },
-    { name = "py-key-value-aio", extra = ["valkey"] },
     { name = "structlog" },
 ]
 
@@ -737,18 +734,24 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+http = [
+    { name = "fastapi", extra = ["standard"] },
+    { name = "google-auth", extra = ["requests"] },
+    { name = "google-cloud-storage" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-resourcedetector-gcp" },
+    { name = "opentelemetry-sdk" },
+    { name = "py-key-value-aio", extra = ["valkey"] },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=44" },
-    { name = "fastapi", extras = ["standard"], specifier = ">=0.133.0" },
     { name = "fastmcp", specifier = ">=4.2.2,<5" },
     { name = "fulcra-api", specifier = ">=0.1.58" },
-    { name = "google-cloud-storage", specifier = ">=2.18" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3,<3" },
     { name = "openpyxl", specifier = ">=3.1" },
-    { name = "py-key-value-aio", extras = ["valkey"], specifier = ">=0.5.0" },
     { name = "structlog", specifier = ">=25.4.0" },
 ]
 
@@ -757,6 +760,15 @@ dev = [
     { name = "promql-parser", specifier = ">=0.10.0" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-asyncio", specifier = ">=1.0" },
+]
+http = [
+    { name = "fastapi", extras = ["standard"], specifier = ">=0.165.0" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.59.0" },
+    { name = "google-cloud-storage", specifier = ">=2.18" },
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45.2" },
+    { name = "opentelemetry-resourcedetector-gcp", specifier = ">=1.14.0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "py-key-value-aio", extras = ["valkey"], specifier = ">=0.5.0" },
 ]
 
 [[package]]
@@ -787,6 +799,11 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/3b/0b/9b4e806ebcd29701b5193a162dd9906c4c5a16cbde8476461622d2bfa70e/google_auth-2.59.0.tar.gz", hash = "sha256:eb32f44f89f6b577947ebee5887c1db46e6b1a278889ba369a88179643f32240", size = 381025, upload-time = "2026-09-28T21:49:59.047Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7d/fd/4208e3ac1d7df39f4e8b044a3943eb8a5a99aaf8699285bf780f614a0b30/google_auth-2.59.0-py3-none-any.whl", hash = "sha256:43e47b1d3067fb90d77bd9ba21f139bb0577b3f2b9f3e2516fc00f37435efcad", size = 262487, upload-time = "2026-09-28T21:49:57.428Z" },
+]
+
+[package.optional-dependencies]
+requests = [
+    { name = "requests" },
 ]
 
 [[package]]
@@ -1296,6 +1313,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/24/9c/1aa4ce60e9bc72af20dc49c92cc0566825092d92b3d6a277439fb5fb7c01/opentelemetry_proto-1.45.2.tar.gz", hash = "sha256:bd8d23cf770605b0af9b7be2071d26a464fea289d35429abfd2a66226114ad64", size = 46486, upload-time = "2026-10-29T17:29:53.007Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7e/0d/a0b8f2b9efe2ec1abdf639d3696db9b1563ebeb11d91aac08ba7341e9122/opentelemetry_proto-1.45.2-py3-none-any.whl", hash = "sha256:03a7ca1b43f89fd5b965d5975902bb2515c0c86e2428b456836e9a6149c6235a", size = 72484, upload-time = "2026-10-29T17:29:31.403Z" },
+]
+
+[[package]]
+name = "opentelemetry-resourcedetector-gcp"
+version = "1.14.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/06/54/0a95db467d25d81abc16961f5c4538b65f5707e62628a7bb9cdac2849486/opentelemetry_resourcedetector_gcp-1.14.0.tar.gz", hash = "sha256:10b41802acf815838a85c9fe1dae02f5d27ebc17527b77441111c010bead95bc", size = 14831, upload-time = "2026-07-24T19:08:37.901Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/26/75/81a3035969eb44ff4c6a18abc26c5cbff73ba5e4bde6be94298004c3fbb2/opentelemetry_resourcedetector_gcp-1.14.0-py3-none-any.whl", hash = "sha256:cc4818570933b5c651aef80fbf6e8fbe26d63fe6fbc24ce22ae37e78744d30eb", size = 15561, upload-time = "2026-07-24T19:08:36.843Z" },
 ]
 
 [[package]]
