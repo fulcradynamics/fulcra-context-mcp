@@ -1,4 +1,5 @@
-from fulcra_mcp.main import openai_mcp as mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["openai"]
 
 
 def test_bare_mention_routes_to_onboarding_without_write_consent():

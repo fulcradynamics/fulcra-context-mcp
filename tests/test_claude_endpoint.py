@@ -8,10 +8,10 @@ import json
 import httpx
 import pytest
 
-from fulcra_mcp.claude_endpoint import CLAUDE_HIDDEN_TOOLS, CLAUDE_MCP_PATH
-from fulcra_mcp.endpoint import APP_OPENERS, INSTRUCTIONS
-from fulcra_mcp.main import app
-from fulcra_mcp.openai_endpoint import OPENAI_MCP_PATH
+from fulcra_mcp.servers.claude import CLAUDE_HIDDEN_TOOLS, CLAUDE_MCP_PATH
+from fulcra_mcp.servers.fulcra import APP_OPENERS, INSTRUCTIONS
+from fulcra_mcp.http_server.asgi import app
+from fulcra_mcp.servers.openai import OPENAI_MCP_PATH
 from test_stateless import INITIALIZE, TOOLS_LIST, mcp_client
 
 

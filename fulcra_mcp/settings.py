@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -16,7 +16,8 @@ class Settings(BaseSettings):
     # back to <origin>/callback, which must be on the Auth0 app's allow list.
     oidc_server_url: str | None = None
     fulcra_environment: str = "stdio"
-    fulcra_mcp_variant: Literal["standard", "openai", "claude"] = "standard"
+    fulcra_mcp_variant: Literal["fulcra", "openai", "claude", "hermes"] = "fulcra"
+
     fulcra_contacts_debug: bool = False
     # Domain verification token from the OpenAI plugin portal, served at
     # /.well-known/openai-apps-challenge; unset serves 404.
@@ -60,6 +61,12 @@ class Settings(BaseSettings):
     # Process-wide bound on every outbound HTTP request (the fulcra-api client
     # uses urllib, which honors socket.setdefaulttimeout).
     http_timeout_seconds: float = 30.0
+
+    @field_validator("fulcra_mcp_variant", mode="before")
+    @classmethod
+    def _standard_is_fulcra(cls, value):
+        """Accept "standard", the default variant's name before it became "fulcra"."""
+        return "fulcra" if value == "standard" else value
 
     @property
     def hosted(self) -> bool:

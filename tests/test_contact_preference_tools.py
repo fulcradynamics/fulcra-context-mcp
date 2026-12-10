@@ -1,7 +1,8 @@
 """Contact override tools verify the connection, then store overrides privately."""
 import pytest
 from fastmcp import Client
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 from fulcra_mcp import contact_preferences as policy
 from test_contact_status import backend, DESCRIPTION
 from test_connection_send import OWN, PEER, OUT

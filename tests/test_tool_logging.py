@@ -6,7 +6,8 @@ from fastmcp.exceptions import ToolError
 from structlog.testing import capture_logs
 
 from fulcra_mcp import credentials
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 from fulcra_mcp.settings import settings
 from fulcra_mcp.tool_logging import ToolCallLogging
 from test_stateless import mcp_client

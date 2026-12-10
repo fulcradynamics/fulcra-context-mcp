@@ -12,9 +12,12 @@ import pytest
 from fastmcp import Client, FastMCP
 
 from fulcra_mcp import apps, file_transfer, ui_versions
-from fulcra_mcp.claude_endpoint import CLAUDE_MCP_PATH
-from fulcra_mcp.main import claude_mcp, mcp, openai_mcp
-from fulcra_mcp.openai_endpoint import OPENAI_MCP_PATH
+from fulcra_mcp.servers.claude import CLAUDE_MCP_PATH
+from fulcra_mcp.servers import all_servers
+claude_mcp = all_servers()["claude"]
+mcp = all_servers()["fulcra"]
+openai_mcp = all_servers()["openai"]
+from fulcra_mcp.servers.openai import OPENAI_MCP_PATH
 from test_stateless import mcp_client
 
 # The oldest version each app keeps. Every version from here up to the current

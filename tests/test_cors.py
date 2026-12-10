@@ -9,7 +9,7 @@ OPTIONS, which blocked all browser MCP traffic while the connector still showed
 import httpx
 import pytest
 
-from fulcra_mcp.main import app
+from fulcra_mcp.http_server.asgi import app
 
 ORIGIN = "https://claude.ai"
 

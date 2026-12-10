@@ -18,11 +18,11 @@ from fulcra_api import connections, data_type_management, records
 from mcp.server.auth.middleware.auth_context import get_access_token
 from pydantic import AfterValidator
 
-from .compact_tools import CompactTools
-from .credentials import get_fulcra_object
-from .contact_identifier import parse_contact_identifier, validate_identifier, write_contact_identifier
-from .connection_compatibility import LEGACY_OUTBOX_PATTERN
-from .settings import settings
+from ..compact_tools import CompactTools
+from ..credentials import get_fulcra_object
+from ..contact_identifier import parse_contact_identifier, validate_identifier, write_contact_identifier
+from ..connection_compatibility import LEGACY_OUTBOX_PATTERN
+from ..settings import settings
 
 tools_mcp = FastMCP(name="Fulcra Context Tools")
 tools_mcp.add_transform(CompactTools())
@@ -426,7 +426,7 @@ def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body:
         slug: Topic; defaults to chat, including replies.
         artifacts: File references: path, optional version/owner. No new shares.
     """
-    from .connection import send
+    from ..connection import send
     fulcra = get_fulcra_object()
     return send(fulcra, peer_userid=peer_userid, outbox=outbox,
                 sender=sender, body=body, mid=mid, recipients=recipients,
@@ -449,7 +449,7 @@ def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -
         peer_userid: Exact UUID of its sole directly authorized peer.
         archive: Also archive the channel; records are kept.
     """
-    from .connection import end
+    from ..connection import end
     return end(get_fulcra_object(), data_type=data_type,
                peer_userid=peer_userid, archive=archive)
 
@@ -514,7 +514,7 @@ def set_contact_identifier(data_type: str, identifier: str) -> str:
     if not isinstance(own, str) or not own:
         return "Could not establish the authenticated user's identity"
     if base == 'Event':
-        from .connection import channel_entry
+        from ..connection import channel_entry
         try:
             original = channel_entry(fulcra, own, data_type)
             description = write_contact_identifier(original.get('description'), identifier)
@@ -571,8 +571,8 @@ def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason
         reason: Shared-status label; trimmed single-line Unicode, 1..80 code points, no controls.
     """
     from datetime import datetime, timezone
-    from . import connection
-    from .contact_status import write_status, parse_status, validate_status
+    from .. import connection
+    from ..contact_status import write_status, parse_status, validate_status
 
     result = {'data_type': data_type, 'peer_userid': peer_userid, 'verified': False}
     try:
@@ -952,7 +952,7 @@ def prepare_agent_invitation(data_type: str, open_invitation: bool = False) -> d
         open_invitation: Reusable invitation with distinct open_invitation topic (not handshake).
             Never grants access to the template; each responder gets an individual outbox.
     """
-    from .agent_invitations import prepare
+    from ..agent_invitations import prepare
     try:
         return prepare(get_fulcra_object(), data_type, open_invitation)
     except Exception:
@@ -972,7 +972,7 @@ def create_agent_invitation(inviter_name: str, recipient_name: str,
         recipient_name: The invited person's name.
         recipient_userid: Optional exact Fulcra user ID; shares only the invitation outbox with that user immediately.
     """
-    from .invitation_workflow import create
+    from ..invitation_workflow import create
     return create(get_fulcra_object(), inviter_name, recipient_name, recipient_userid)
 
 
@@ -992,7 +992,7 @@ def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
         introduction: User-approved first message, at most 4000 characters.
         response_channel: Optional owned empty Event/<uuid> channel without targeted shares; otherwise create one.
     """
-    from .invitation_workflow import accept
+    from ..invitation_workflow import accept
     return accept(get_fulcra_object(),
                   inviter_userid, topic, sender, introduction, response_channel)
 
@@ -1006,7 +1006,7 @@ def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
     Args:
         inviter_name: Name to save for the invitation text; "" clears it, omit to keep.
     """
-    from .agent_invitations import standing
+    from ..agent_invitations import standing
     try:
         return standing(get_fulcra_object(), inviter_name)
     except ValueError as exc:
@@ -1024,7 +1024,7 @@ def match_agent_invitations() -> dict:
     share only the prepared return channel (individual copies for open invitations).
     No messages, arbitrary contact creation, or automatic retry of uncertain shares.
     """
-    from .agent_invitations import match
+    from ..agent_invitations import match
     return match(get_fulcra_object())
 
 
@@ -1063,7 +1063,7 @@ def send_agent_message(
         target_peer_userid: Optional intended peer UUID within the outgoing audience.
     """
     from uuid import uuid4
-    from .connection import send, _uuid, UUID_PATTERN
+    from ..connection import send, _uuid, UUID_PATTERN
     mid = record_id if record_id is not None else str(uuid4())
     fulcra = get_fulcra_object()
     def checked_send():
@@ -2023,7 +2023,7 @@ def read_file(
         The file's text content (possibly truncated), or its base64-encoded
         content for binary files.
     """
-    from .file_transfer import (
+    from ..file_transfer import (
         MAX_RESOURCE_BYTES,
         MAX_SPREADSHEET_FILE_BYTES,
         download_link_for,
@@ -2137,7 +2137,7 @@ def write_file(
     Returns:
         A JSON string describing the written file.
     """
-    from .file_transfer import (
+    from ..file_transfer import (
         MAX_LINK_UPLOAD_BYTES,
         MAX_WRITE_BASE64_BYTES,
         UPLOAD_LINK_TTL_SECONDS,
@@ -2158,7 +2158,7 @@ def write_file(
                 "Use the Fulcra CLI (`uvx fulcra-api file upload <file> "
                 f"{path}`), or encoding=\"base64\" for files up to 5 MB."
             )
-        from . import file_transfer
+        from .. import file_transfer
 
         grant_id = file_transfer.current_grant_id()
         if grant_id is None:
@@ -2762,4 +2762,4 @@ def get_user_info() -> str:
 
 # Resources, the file manager panel and download links. Imported last: it
 # registers on tools_mcp and uses helpers defined above.
-from . import file_transfer  # noqa: E402,F401
+from .. import file_transfer  # noqa: E402,F401

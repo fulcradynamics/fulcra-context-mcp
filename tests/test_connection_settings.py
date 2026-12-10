@@ -5,7 +5,8 @@ import json
 
 import pytest
 from fastmcp import Client
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 
 ROOT = "/connect-our-agents/connection-checks/"
 

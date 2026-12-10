@@ -3,7 +3,8 @@ import json
 
 import pytest
 from fastmcp import Client
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 from fulcra_mcp import contact_preferences as policy
 
 OWN = '00000000-0000-4000-8000-000000000001'

@@ -5,9 +5,9 @@ import urllib.error
 import pytest
 from fastmcp import Client
 from fulcra_mcp import tools
-from fulcra_mcp.endpoint import create_server
-from fulcra_mcp.openai_endpoint import create_openai_server
-from fulcra_mcp.claude_endpoint import create_claude_server
+from fulcra_mcp.servers.fulcra import create_server
+from fulcra_mcp.servers.openai import create_server as create_openai_server
+from fulcra_mcp.servers.claude import create_server as create_claude_server
 
 
 @pytest.mark.parametrize('reverse_order', [False, True])

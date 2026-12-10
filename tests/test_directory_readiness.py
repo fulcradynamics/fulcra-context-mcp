@@ -13,7 +13,7 @@ import re
 import pytest
 from fastmcp import Client
 
-from fulcra_mcp.claude_endpoint import create_claude_server
+from fulcra_mcp.servers.claude import create_server as create_claude_server
 from fulcra_mcp.tools import tools_mcp
 
 # The first description line is what most MCP clients show in tool summaries;

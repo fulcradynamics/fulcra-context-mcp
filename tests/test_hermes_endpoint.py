@@ -1,6 +1,6 @@
 """/hermes/mcp, the Hermes plugin's endpoint: for now it answers exactly as /mcp does."""
 
-from fulcra_mcp.hermes_endpoint import HERMES_MCP_PATH
+from fulcra_mcp.servers.hermes import HERMES_MCP_PATH
 from test_claude_endpoint import _result
 from test_stateless import INITIALIZE, TOOLS_LIST, mcp_client
 

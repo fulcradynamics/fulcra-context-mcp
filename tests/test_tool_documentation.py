@@ -3,7 +3,8 @@ from pathlib import Path
 
 from fastmcp import Client
 
-from fulcra_mcp.main import mcp
+from fulcra_mcp.servers import all_servers
+mcp = all_servers()["fulcra"]
 
 
 # Released hosted model surface, captured from composed MCP discovery.

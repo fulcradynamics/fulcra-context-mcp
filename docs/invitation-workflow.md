@@ -71,9 +71,9 @@ and renewed authorization, using existing narrow sharing/message tools.
 
 `tools.py` owns the standard tool registrations and descriptions, including
 `create_agent_invitation`, `accept_agent_invitation` and `match_agent_invitations`.
-`endpoint.py` composes that provider for `/mcp` and stdio, preserving discovery
+`servers/fulcra.py` composes that provider for `/mcp` and stdio, preserving discovery
 order and applying the contact UI support gate; it has no invitation implementations.
-`openai_endpoint.py` owns the frozen create/match registrations and submitted
+`servers/openai.py` owns the frozen create/match registrations and submitted
 `create_share` description. Provider-local transforms substitute those registrations
 and exclude generic-only acceptance from both discovery and direct calls, without
 mutating shared tools or registering duplicates. It also retains the submitted
