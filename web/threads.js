@@ -45,6 +45,16 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
   legacySection.append(legacyHeader, legacyHelp, legacyList); pendingSection.after(legacySection);
   legacySection.hidden = true;
   const legacyRows = new Map();
+  // The user's own agents (unshared inbox and outbox boxes) get their own section.
+  const agentsSection = doc.createElement('section');
+  const agentsHeader = doc.createElement('div'); agentsHeader.className = 'section-header';
+  const agentsTitle = doc.createElement('h2'); agentsTitle.textContent = 'My agents';
+  const agentsRule = doc.createElement('span'); agentsRule.className = 'section-rule'; agentsRule.setAttribute('aria-hidden', 'true');
+  agentsHeader.append(agentsTitle, agentsRule);
+  const agentsList = doc.createElement('ul'); agentsList.id = 'my-agents';
+  agentsSection.append(agentsHeader, agentsList); pendingSection.before(agentsSection);
+  agentsSection.hidden = true;
+  const listFor = thread => thread.myAgent ? agentsList : list;
 
   let disposed = false, disposal, lastSuccess, nextRow = 0, firstLoad = true;
   // Contacts-list refresh state, mirroring the messages view: a failed discovery
@@ -143,7 +153,7 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
             button.append(dot, textCol, time);
             entry = { row, button, name, id, assessment, preview, dot, time, thread };
             button.addEventListener('click', () => choose(entry));
-            row.append(button); list.append(row); rows.set(thread.peer, entry);
+            row.append(button); listFor(thread).append(row); rows.set(thread.peer, entry);
           }
           entry.thread = thread;
           const label = contactName(thread);
@@ -226,7 +236,8 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
         listFailed = false; listWarnings = discovery.warnings.join(' '); renderConnectionStatus();
         if (doc.visibilityState !== 'visible') return true;
         loadingEl.hidden = !firstLoad;
-        list.hidden = rows.size === 0; empty.hidden = true;
+        list.hidden = ![...rows.values()].some(e => !e.thread.myAgent); empty.hidden = true;
+        agentsSection.hidden = ![...rows.values()].some(e => e.thread.myAgent);
         // Previews never hold up the open conversation's next refresh.
         void refreshPreviews(discovery).then(() => {
           if (disposed) return;
@@ -352,14 +363,17 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
   }
   // Order rows by attention, unread and recency. Animates the reorder with a FLIP transform.
   function sortRows() {
-    const ordered = [...rows.values()].sort(compareRows);
+    for (const container of [list, agentsList]) sortList(container);
+  }
+  function sortList(container) {
+    const ordered = [...rows.values()].filter(e => listFor(e.thread) === container).sort(compareRows);
     // No-op when the DOM already matches, so a steady auto-refresh doesn't move
     // (and repaint) rows for no reason.
-    const current = [...list.children];
+    const current = [...container.children];
     if (ordered.length === current.length && ordered.every((e, i) => e.row === current[i])) return;
-    const animate = list.offsetParent !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const animate = container.offsetParent !== null && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const firstTops = animate && new Map(current.map(li => [li, li.getBoundingClientRect().top]));
-    for (const entry of ordered) list.append(entry.row);
+    for (const entry of ordered) container.append(entry.row);
     if (!animate) return;
     for (const entry of ordered) {
       const li = entry.row, prev = firstTops.get(li);

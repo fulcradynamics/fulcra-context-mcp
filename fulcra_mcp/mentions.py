@@ -12,7 +12,7 @@ from fastmcp.tools import ToolResult
 
 from .tools import get_data_catalog, list_shares
 from .contact_identifier import parse_contact_identifier
-from .channel_metadata import is_template
+from .channel_metadata import is_template, my_agent
 
 
 mentions_mcp = FastMCP("Agents I Know mentions")
@@ -89,7 +89,11 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
                 continue
             peer = entry.get("fulcra_userid") or own
             outgoing = peer == own
-            if outgoing:
+            box = my_agent(entry.get('description')) if outgoing else None
+            if box:
+                # The user's own agents use unshared boxes in this account.
+                peer = 'agent:' + box['agent']
+            elif outgoing:
                 covering = [s for s in shares["outgoing"] if s.get("share_all_data") is True
                             or any(t in s.get('data_types', []) for t in (entry['id'], 'Event', 'Event/*', '*'))]
                 narrow = [s for s in covering if s.get('share_all_data') is not True
@@ -117,7 +121,9 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
     for peer in sorted(peers):
         # Match web/contact-identifier.js: own/outgoing first, then exact type ID.
         identifier = min(peers[peer], key=lambda candidate: candidate[:2])[2] if peers[peer] else None
-        if peer.startswith('connection:'):
+        if peer.startswith('agent:'):
+            threads[peer] = 'My agent: ' + (identifier or peer.removeprefix('agent:'))
+        elif peer.startswith('connection:'):
             people = json.loads(peer.removeprefix('connection:'))
             labels = []
             for person in people:
@@ -129,6 +135,10 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
         else:
             threads[peer] = f"{identifier} ({peer})" if identifier else peer
     return threads
+
+
+def _thread_key(peer: str) -> str:
+    return "thread_id" if peer.startswith(('connection:', 'agent:')) else "peer_fulcra_userid"
 
 
 @mentions_mcp.tool(
@@ -167,8 +177,7 @@ def contact_thread_descriptor(peer: str) -> ResourceResult:
     if peer not in threads:
         raise ResourceError("Agent Contact thread is not available to this account.")
     return ResourceResult([ResourceContent(
-        json.dumps({"thread_id" if peer.startswith('connection:') else "peer_fulcra_userid": peer, "title": threads[peer],
-                    "open_tool": {"name": "open_agent_contacts",
-                                  "arguments": {"thread_id" if peer.startswith('connection:') else "peer_fulcra_userid": peer}}}),
+        json.dumps({_thread_key(peer): peer, "title": threads[peer],
+                    "open_tool": {"name": "open_agent_contacts", "arguments": {_thread_key(peer): peer}}}),
         mime_type="application/json",
     )])

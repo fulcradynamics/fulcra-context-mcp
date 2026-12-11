@@ -32,6 +32,19 @@ def parse_metadata(description):
     return marker[2] if marker else {}
 
 
+def my_agent(description):
+    """One of the user's own agents' unshared boxes, as {'agent', 'box'}, or None."""
+    try:
+        span = field_span(description, 'my_agent')
+    except ValueError:
+        return None
+    value = span[2] if span else None
+    if (not isinstance(value, dict) or set(value) != {'agent', 'box'} or value['box'] not in ('inbox', 'outbox')
+            or not isinstance(value['agent'], str) or not value['agent'].strip() or len(value['agent']) > 80):
+        return None
+    return value
+
+
 def is_template(description):
     try:
         return parse_metadata(description).get('invitation', {}).get('prefix') == 'open_invitation'
