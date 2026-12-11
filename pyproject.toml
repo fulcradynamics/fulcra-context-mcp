@@ -10,22 +10,34 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "cryptography>=44",
-    "fastapi[standard]>=0.133.0",
     "fastmcp>=4.2.2,<5",
     "fulcra-api>=0.1.61",
     "google-cloud-storage>=2.18",
     "httpx>=0.28.1",
     "mcp[cli]>=2.3,<3",
     "openpyxl>=3.1",
-    "py-key-value-aio[valkey]>=0.5.0",
     "structlog>=25.4.0",
 ]
 
 [tool.uv]
 exclude-newer = "2 weeks"
 exclude-newer-package = { fulcra = false, fulcra-api = false, fulcra-data-types = false }
+# The hosted HTTP server's group is installed by default (tests need it);
+# the published package, run over stdio, goes without it.
+default-groups = ["dev", "http"]
 
 [dependency-groups]
+# Only the hosted HTTP server (fulcra_mcp.http_server, and its OAuth storage,
+# state bucket and telemetry) needs these; the Dockerfile installs them.
+http = [
+    "fastapi[standard]>=0.165.0",
+    "google-auth[requests]>=2.59.0",
+    "google-cloud-storage>=2.18",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+    "opentelemetry-resourcedetector-gcp>=1.14.0",
+    "opentelemetry-sdk>=1.45.2",
+    "py-key-value-aio[valkey]>=0.5.0",
+]
 dev = [
     "promql-parser>=0.10.0",
     "pytest>=8.4",
