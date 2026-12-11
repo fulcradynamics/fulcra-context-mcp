@@ -12,7 +12,7 @@ from fastmcp.tools import ToolResult
 
 from .tools import get_data_catalog, list_shares
 from .contact_identifier import parse_contact_identifier
-from .channel_metadata import is_template, my_agent
+from .channel_metadata import group_conversation, is_template, my_agent
 
 
 mentions_mcp = FastMCP("Agents I Know mentions")
@@ -74,8 +74,9 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
     if not isinstance(own, str) or not own:
         raise ValueError("Missing own identity")
     peers = {}
-    for group, entries in catalog.items():
-        if not group.startswith("data types usable with: ") or "get_records" not in group.removeprefix("data types usable with: ").split(" | "):
+    members = {}
+    for tools, entries in catalog.items():
+        if not tools.startswith("data types usable with: ") or "get_records" not in tools.removeprefix("data types usable with: ").split(" | "):
             continue
         for entry in entries:
             if not (isinstance(entry.get("id"), str)
@@ -90,6 +91,8 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
             peer = entry.get("fulcra_userid") or own
             outgoing = peer == own
             box = my_agent(entry.get('description')) if outgoing else None
+            # A group has its own identity, so groups with the same members stay apart.
+            group = group_conversation(entry.get('description'))
             if box:
                 # The user's own agents use unshared boxes in this account.
                 peer = 'agent:' + box['agent']
@@ -105,11 +108,17 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
                 recipients = sorted({p for g in grants for p in g})
                 if own in recipients or len(recipients) > 32:
                     continue
-                peer = recipients[0] if len(recipients) == 1 else 'connection:' + json.dumps(sorted([own, *recipients]), separators=(',', ':'))
+                if group:
+                    members.setdefault(group, set()).update(recipients)
+                peer = ('group:' + group if group else recipients[0] if len(recipients) == 1
+                        else 'connection:' + json.dumps(sorted([own, *recipients]), separators=(',', ':')))
             elif not any(s.get('sharing_fulcra_userid') == peer and s.get('grant_type') == 'user'
                          and not any(s.get(k) for k in ('share_all_data', 'group_id', 'time_start', 'time_end'))
                          and s.get('data_types') == [entry['id']] for s in shares['incoming']):
                 continue
+            elif group:
+                members.setdefault(group, set()).add(peer)
+                peer = 'group:' + group
             candidates = peers.setdefault(peer, [])
             try:
                 identifier = parse_contact_identifier(entry.get("description"))
@@ -123,22 +132,24 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
         identifier = min(peers[peer], key=lambda candidate: candidate[:2])[2] if peers[peer] else None
         if peer.startswith('agent:'):
             threads[peer] = 'My agent: ' + (identifier or peer.removeprefix('agent:'))
-        elif peer.startswith('connection:'):
-            people = json.loads(peer.removeprefix('connection:'))
+        elif peer.startswith(('connection:', 'group:')):
+            people = (sorted({own, *members[peer.removeprefix('group:')]}) if peer.startswith('group:')
+                      else json.loads(peer.removeprefix('connection:')))
             labels = []
             for person in people:
                 names = {s.get('sharing_fulcra_user_name') for s in shares['incoming']
                          if s.get('sharing_fulcra_userid') == person and isinstance(s.get('sharing_fulcra_user_name'), str) and s['sharing_fulcra_user_name'].strip()}
                 name = 'You' if person == own else next(iter(names)) if len(names) == 1 else person
                 labels.append(f'{name} ({person})' if name != person else person)
-            threads[peer] = (f'{identifier} — ' if identifier else 'Multiparty — ') + ', '.join(labels)
+            threads[peer] = (f'{identifier} — ' if identifier else 'Group — ' if peer.startswith('group:')
+                             else 'Multiparty — ') + ', '.join(labels)
         else:
             threads[peer] = f"{identifier} ({peer})" if identifier else peer
     return threads
 
 
 def _thread_key(peer: str) -> str:
-    return "thread_id" if peer.startswith(('connection:', 'agent:')) else "peer_fulcra_userid"
+    return "thread_id" if peer.startswith(('connection:', 'group:', 'agent:')) else "peer_fulcra_userid"
 
 
 @mentions_mcp.tool(

@@ -10,6 +10,7 @@ FIELDS = {
     'standing_invitation_inviter': 'Invitation sender',
     'converted_from_mesh': 'Converted from mesh',
     'my_agent': 'My agent',
+    'group_conversation': 'Group conversation',
 }
 WHITESPACE = ' \t\r\n'
 DECODER = json.JSONDecoder(parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
