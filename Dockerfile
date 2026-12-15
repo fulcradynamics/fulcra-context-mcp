@@ -21,7 +21,10 @@ USER service
 COPY --chown=31337:31337 . /app
 
 WORKDIR /app
-RUN uv sync --locked
+# The hosted server's dependencies, without the dev tools; `uv run` must not
+# sync again at startup, which would add the default groups back.
+RUN uv sync --locked --no-default-groups --group http
+ENV UV_NO_SYNC=1
 
 
 ENTRYPOINT ["uv"]
