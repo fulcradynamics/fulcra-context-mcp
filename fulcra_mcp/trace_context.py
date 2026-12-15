@@ -15,6 +15,7 @@ import re
 import urllib.request
 
 import structlog
+from opentelemetry import trace as otel_trace
 
 TRACE = "logging.googleapis.com/trace"
 SPAN = "logging.googleapis.com/spanId"
@@ -58,8 +59,25 @@ def parse_trace_headers(traceparent: str | None, cloud_trace: str | None) -> dic
     return None
 
 
+def current_span_trace() -> dict | None:
+    """The active OpenTelemetry span as ``parse_trace_headers`` would give it,
+    or ``None`` without one (telemetry off, or outside a request)."""
+    context = otel_trace.get_current_span().get_span_context()
+    if not context.is_valid:
+        return None
+    return {
+        "trace_id": otel_trace.format_trace_id(context.trace_id),
+        "span_id": otel_trace.format_span_id(context.span_id),
+        "sampled": context.trace_flags.sampled,
+    }
+
+
 class TraceContextMiddleware:
-    """ASGI middleware binding the request's trace to every log line."""
+    """ASGI middleware binding the request's trace to every log line.
+
+    With OpenTelemetry tracing on, FastAPI's server span (a child of the
+    incoming one) is current here, so logs link to the span this server
+    exports; otherwise they link to the span in the request headers."""
 
     def __init__(self, app, project: str | None):
         self.app = app
@@ -69,11 +87,14 @@ class TraceContextMiddleware:
         if scope["type"] != "http" or not self.project:
             await self.app(scope, receive, send)
             return
-        headers = {}
-        for name, value in scope.get("headers", ()):
-            if name in (b"traceparent", b"x-cloud-trace-context"):
-                headers[name] = value.decode("latin-1")
-        trace = parse_trace_headers(headers.get(b"traceparent"), headers.get(b"x-cloud-trace-context"))
+        trace = current_span_trace()
+        if trace is None:
+            headers = {}
+            for name, value in scope.get("headers", ()):
+                if name in (b"traceparent", b"x-cloud-trace-context"):
+                    headers[name] = value.decode("latin-1")
+            trace = parse_trace_headers(
+                headers.get(b"traceparent"), headers.get(b"x-cloud-trace-context"))
         if trace is None:
             await self.app(scope, receive, send)
             return

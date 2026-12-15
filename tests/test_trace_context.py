@@ -90,3 +90,23 @@ async def test_without_a_project_nothing_is_bound():
                                      base_url="http://t") as client:
             await client.get("/", headers={"traceparent": f"00-{TRACE_ID}-00f067aa0ba902b7-01"})
     assert logs and all(TRACE not in e for e in logs)
+
+
+async def test_the_active_opentelemetry_span_wins_over_the_headers():
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    tracer = TracerProvider().get_tracer("t")
+    app = TraceContextMiddleware(_app_logging_from_a_worker_thread(), project="proj")
+    with capture_logs(processors=[structlog.contextvars.merge_contextvars]) as logs:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://t") as client:
+            with tracer.start_as_current_span("server") as span:
+                await client.get(
+                    "/", headers={"traceparent": f"00-{TRACE_ID}-00f067aa0ba902b7-01"})
+    context = span.get_span_context()
+    assert logs
+    for entry in logs:
+        assert entry[TRACE] == f"projects/proj/traces/{trace.format_trace_id(context.trace_id)}"
+        assert entry[SPAN] == trace.format_span_id(context.span_id)
+        assert entry[SAMPLED] is True
