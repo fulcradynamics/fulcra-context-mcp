@@ -447,6 +447,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 12p
 
 /* Reply composer action buttons (Send + handoff) on one wrapping row. */
 .composer-actions { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.my-agent-badge { color: var(--primary-readable); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; margin-left: 8px; white-space: nowrap; }
 .send-badge { display: inline-flex; align-items: center; gap: 5px; color: var(--on-surface-muted); font-size: 12px; font-weight: 400; margin-left: 8px; white-space: nowrap; flex-shrink: 0; }
 .send-badge .send-spinner { flex: none; width: 11px; height: 11px; --spinner-thickness: 1.5px; }
 /* Unread visibility; the sidebar overrides positioning and sizing above. */

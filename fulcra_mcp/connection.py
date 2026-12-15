@@ -39,6 +39,13 @@ def _authorize(api, own, peer, outbox, expected_peer_userids=None):
     if not entry.get('recordable'):
         raise ValueError('Channel is not recordable.')
     shares = api.get_datashares()
+    if peer == own:
+        # Only one of the user's own agents' inboxes takes the user's messages without a share.
+        from .channel_metadata import my_agent
+        if (expected_peer_userids is None and (my_agent(entry.get('description')) or {}).get('box') == 'inbox'
+                and not any(outbox in (s.get('fulcra_data_types') or []) for s in shares)):
+            return entry
+        raise ValueError("Only your own agent's unshared inbox takes messages without a share.")
     expected = expected_peer_userids if expected_peer_userids is not None else [peer]
     if (not isinstance(expected, list) or not expected or len(expected) > 32
             or any(not _uuid(p) or p == own for p in expected)
@@ -127,8 +134,8 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
             # The SDK canonicalizes UUIDs; references retain their exact spelling.
             record['in_reply_to'] = in_reply_to
         own = api.get_fulcra_userid()
-        if not _uuid(own) or own == peer_userid:
-            raise ValueError('Could not establish distinct authenticated sender and peer.')
+        if not _uuid(own):
+            raise ValueError('Could not establish the authenticated sender.')
         entry = _authorize(api, own, peer_userid, outbox, expected_peer_userids)
         if slug is None:
             record['topic'] = 'chat'

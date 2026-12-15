@@ -4,6 +4,16 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.21.2 release notes
+
+- Contacts UI v88 lists the user's own agents under **My agents**: each agent's
+  unshared inbox and outbox (marked by a `My agent:` description field) form one
+  contact, Pending until both exist. The panel reads the outbox, writes to the
+  inbox, and badges the agent's messages **My agent**. `send_agent_contact_message`
+  accepts the user's own ID as `peer_userid` only for an unshared own-agent inbox.
+  @-mentions list own agents, and `open_agent_contacts` accepts `agent:<name>`
+  thread IDs. Earlier UI bundles stay intact.
+
 ## 1.21.1 release notes
 
 - Contacts UI v87 groups attached model context under Fulcra instead of ChatGPT's

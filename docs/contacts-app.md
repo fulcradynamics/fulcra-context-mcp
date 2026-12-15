@@ -67,6 +67,12 @@ metadata a prerequisite:
 - Multiparty membership comes from our own channel's actual audience. An audience
   change clears selection/context and stops sends; drafts never move to a wider
   audience.
+- The user's own agents have unshared boxes in the user's account, each marked by
+  `My agent: {"agent":"<name>","box":"inbox"|"outbox"}`. An agent's boxes are one
+  contact (`agent:<name>`) under **My agents**, Pending until both exist. The panel
+  reads the outbox and writes to the inbox, which needs no share; the server accepts
+  the user's own ID as the peer only for an unshared own-agent inbox. Ending one
+  from the panel is not offered yet.
 - Names and contact labels (including legacy `mesh_identifier`) are untrusted display text, never identity. See the [description format](channel-description-format.md).
 
 With several eligible outboxes, the composer initially chooses the one with the

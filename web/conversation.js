@@ -20,7 +20,7 @@ export function createLatestReader(app, now = Date.now()) {
   const start = now - 30 * 86400000;
   async function read(source, range) {
     const args = { data_type: source.id, ...range };
-    if (source.direction === 'Incoming') args.fulcra_userid = source.fulcra_userid;
+    if (source.direction === 'Incoming' && !source.own) args.fulcra_userid = source.fulcra_userid;
     const { records, truncated } = parseRecords(await app.callServerTool({ name: 'get_records', arguments: args }, { timeout: 30000 }), source.id);
     if (truncated) throw new Error('Preview incomplete.');
     return records;
@@ -71,7 +71,7 @@ export async function readConversation(app, selected, range, isCurrent = () => t
     const label = `${direction} (${source.fulcra_userid} / ${source.id})`;
     try {
       const args = { data_type: source.id, ...range };
-      if (direction === 'Incoming') args.fulcra_userid = source.fulcra_userid;
+      if (direction === 'Incoming' && !source.own) args.fulcra_userid = source.fulcra_userid;
       const result = await app.callServerTool({ name: 'get_records', arguments: args }, { timeout: 30000 });
       const { records, truncated } = parseRecords(result, source.id);
       return { messages: records.map(record => ({ record, source, direction, ...(now ? { last_success_at: now } : {}) })), warning: truncated
