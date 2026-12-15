@@ -6,7 +6,7 @@ export function parseContactIdentifier(description) {
     const value = span?.[2];
     if (span && description.startsWith('[mesh_identifier', span[0])) {
       const tail = description.slice(span[1]).replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
-      if (tail && !/^(Contact label|Connection details|Contact status|Setup conversation|Invitation sender|Converted from mesh|My agent):/.test(tail)) return undefined;
+      if (tail && !/^(Contact label|Connection details|Contact status|Setup conversation|Invitation sender|Converted from mesh|My agent|Group conversation):/.test(tail)) return undefined;
     }
     if (typeof value !== 'string' || !value || [...value].length > 80 || value !== value.trim()
       || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return undefined;

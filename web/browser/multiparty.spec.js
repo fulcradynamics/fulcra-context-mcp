@@ -67,3 +67,24 @@ test('the saved open-invitation name becomes the assumed agent name',async({page
  await ui.locator('#advanced-toggle').click();
  await expect(ui.getByLabel('Your agent name')).toHaveValue("Avery's synthetic");
 });
+
+test('groups with the same members open separately from the private contact, each with its own history and audience',async({page})=>{
+ const ui=await open(page,900,{listOnly:true,waitForContacts:false,groups:true});
+ const row=name=>ui.locator('.thread-button').filter({has:ui.locator('.thread-name',{hasText:new RegExp(`^${name}$`)})});
+ for(const name of ['Alex','Trip','Dinner'])await expect(row(name)).toHaveCount(1);
+ for(const [name,count] of [['Trip',2],['Dinner',2],['Alex',1]]){
+  await row(name).click();
+  await expect(ui.locator('#message-title')).toHaveText(name);
+  await expect(ui.locator('#messages .message-row')).toHaveCount(count);
+  await expect(ui.locator('#messages')).toContainText(`${name} message from Alex`);
+  for(const otherName of ['Trip','Dinner','Alex'].filter(n=>n!==name))await expect(ui.locator('#messages')).not.toContainText(`${otherName} message`);
+ }
+ await row('Trip').click();
+ await expect(ui.locator('.message-source').first()).toContainText('this group');
+ await ui.locator('#thread-composer textarea:not([readonly])').fill('For the trip');
+ await ui.getByRole('button',{name:'Send',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.calls.filter(c=>c.name==='send_agent_contact_message'&&c.arguments.kind!=='ack').length)).toBe(1);
+ const sent=await page.evaluate(()=>window.calls.find(c=>c.name==='send_agent_contact_message'&&c.arguments.kind!=='ack').arguments);
+ expect(sent.outbox).toBe('Event/00000000-0000-4000-8000-0000000000b0');
+ expect(sent.expected_peer_userids).toEqual([peer,other]);
+});

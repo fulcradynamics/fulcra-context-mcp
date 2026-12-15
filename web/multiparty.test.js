@@ -67,3 +67,49 @@ test('agent addressing is exact-case, not human identity or privacy',()=>{
  assert.equal(hostAgent({getHostVersion:()=>undefined},'Avery'),"Avery's agent");
  assert.equal(viewingAgent([],'<untrusted>'),'<untrusted>');
 });
+
+const g1='11111111-1111-4111-8111-111111111111', g2='22222222-2222-4222-8222-222222222222';
+const groupChannel=(n,group,owner)=>({...entry,id:`Event/00000000-0000-4000-8000-0000000001${n}`,
+ description:'Agent contact channel'+(group?`\nGroup conversation: "${group}"`:''),...(owner?{fulcra_userid:owner}:{})});
+function groupApp(catalog,outgoing){
+ const incoming=catalog.filter(e=>e.fulcra_userid).map(e=>({grant_type:'user',sharing_fulcra_userid:e.fulcra_userid,
+  datashare_name:'connect-our-agents: test',file_paths:[],file_history_paths:[],data_types:[e.id]}));
+ return {callServerTool:async ({name})=>({content:[{type:'text',text:name==='get_data_catalog'
+  ? 'Available data types, grouped by compatible tool: '+JSON.stringify({'data types usable with: get_records':catalog})
+  : 'Shares: '+JSON.stringify({own_fulcra_userid:own,outgoing:outgoing.map(([e,people])=>({...share,data_types:[e.id],with_user_ids:people})),incoming})}]})};
+}
+const sourceIds=thread=>thread.sources.map(s=>s.id).sort();
+test('groups with the same members stay separate from each other and from the private contact',async()=>{
+ const [mine,trip,dinner]=[groupChannel(10),groupChannel(11,g1),groupChannel(12,g2)];
+ const [theirs,theirTrip,theirDinner]=[groupChannel(20,undefined,peer),groupChannel(21,g1,peer),groupChannel(22,g2,peer)];
+ const {threads}=await discoverThreads(groupApp([mine,trip,dinner,theirs,theirTrip,theirDinner],
+  [[mine,[peer]],[trip,[peer,other]],[dinner,[peer,other]]]));
+ assert.deepEqual(threads.map(t=>t.peer),[peer,'group:'+g1,'group:'+g2]);
+ const [p,a,b]=threads;
+ assert.deepEqual(sourceIds(a),[trip.id,theirTrip.id].sort());
+ assert.deepEqual(sourceIds(b),[dinner.id,theirDinner.id].sort());
+ assert.deepEqual(sourceIds(p),[mine.id,theirs.id].sort());
+ assert.deepEqual(a.participants.map(x=>x.id),[own,peer,other]);
+ assert.deepEqual(a.expectedPeerUserids,[peer,other]);
+ assert.equal(a.sources.find(s=>s.direction==='Incoming').association,'group');
+});
+test('inviting someone keeps a group\'s identity, even when two groups end up with the same members',async()=>{
+ const [trip,dinner,theirTrip,theirDinner]=[groupChannel(11,g1),groupChannel(12,g2),groupChannel(21,g1,peer),groupChannel(22,g2,peer)];
+ const before=await discoverThreads(groupApp([trip,dinner,theirTrip,theirDinner],[[trip,[peer]],[dinner,[peer,other]]]));
+ const after=await discoverThreads(groupApp([trip,dinner,theirTrip,theirDinner],[[trip,[peer,other]],[dinner,[peer,other]]]));
+ assert.deepEqual(before.threads.map(t=>t.peer),after.threads.map(t=>t.peer));
+ assert.deepEqual(after.threads.map(sourceIds),before.threads.map(sourceIds));
+ assert.deepEqual(after.threads[0].expectedPeerUserids,[peer,other]);
+});
+test('a member sharing a group channel joins the roster but not the audience you send to',async()=>{
+ const [trip,theirTrip,otherTrip]=[groupChannel(11,g1),groupChannel(21,g1,peer),groupChannel(31,g1,other)];
+ const {threads:[group]}=await discoverThreads(groupApp([trip,theirTrip,otherTrip],[[trip,[peer]]]));
+ assert.deepEqual(group.participants.map(x=>x.id),[own,peer,other]);
+ assert.deepEqual(group.expectedPeerUserids,[peer]);
+});
+test('a group channel shared with you before you join opens as that group',async()=>{
+ const {threads}=await discoverThreads(groupApp([groupChannel(21,g1,peer)],[]));
+ assert.deepEqual(threads.map(t=>t.peer),['group:'+g1]);
+ assert.deepEqual(threads[0].participants.map(x=>x.id),[own,peer]);
+ assert.equal(threads[0].expectedPeerUserids,undefined);
+});

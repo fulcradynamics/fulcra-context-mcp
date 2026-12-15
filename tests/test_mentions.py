@@ -244,6 +244,20 @@ async def test_resource_resolution_round_trips_encoded_multiparty_thread(fake_fu
             assert str(resource.uri) == uri
 
 
+async def test_group_thread_opens_by_its_own_identity(fake_fulcra):
+    group = "11111111-1111-4111-8111-111111111111"
+    backend(fake_fulcra, [entry("a") | {"description": f'Group conversation: "{group}"'}], outgoing=[{
+        "share_all_data": False, "fulcra_data_types": ["Event/a"],
+        "permissions": [{"allowed_fulcra_userid": p} for p in GROUP_PEERS]}])
+    thread_id = "group:" + group
+    async with Client(mcp) as client:
+        [_, item] = await search(client)
+        assert item["uri"] == "contacts://threads/id-" + quote(thread_id, safe="")
+        descriptor = json.loads((await client.read_resource(item["uri"]))[0].text)
+        assert descriptor["open_tool"]["arguments"] == {"thread_id": thread_id}
+        assert descriptor["title"].startswith("Group — You")
+
+
 @pytest.mark.parametrize("peer", ["..", "/etc/passwd", "C:\\Windows", "a\x00b"])
 async def test_path_shaped_peer_is_not_found(peer, fake_fulcra):
     # Real peers are UUIDs or connection:[UUIDs]; FastMCP rejects path-shaped values before lookup.

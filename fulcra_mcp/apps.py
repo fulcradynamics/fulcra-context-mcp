@@ -22,7 +22,7 @@ MENU_ICONS = [
 # The version tools advertise. web/ui-version.js reads this line to name the
 # bundle it builds. Every UI update should raise the version number.
 # see "UI versions" in docs/contacts-app.md.
-CONTACTS_UI_VERSION = 88
+CONTACTS_UI_VERSION = 89
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 FULL_PANEL = {"openai/ui": {"preferredDisplayMode": "fullscreen", "availableDisplayModes": ["fullscreen"]}}
 # Every version ever released, current included. Earlier ones stay readable for
@@ -70,7 +70,7 @@ def open_agent_contacts(peer_fulcra_userid: str | None = None, thread_id: str | 
     if peer_fulcra_userid is not None and not peer_fulcra_userid.strip():
         raise ValueError("Provide a nonblank exact peer user ID or omit it.")
     if thread_id is not None:
-        if peer_fulcra_userid is not None or not thread_id.startswith(('connection:', 'agent:')):
+        if peer_fulcra_userid is not None or not thread_id.startswith(('connection:', 'group:', 'agent:')):
             raise ValueError('Use one exact discovered thread_id or peer user ID, not both.')
         return {"presentation": "thread", "thread_id": thread_id}
     return {"presentation": "thread", "peer_fulcra_userid": peer_fulcra_userid}

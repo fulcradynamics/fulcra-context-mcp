@@ -47,7 +47,7 @@ export function incomingSelector(doc, onChange) {
       const checkbox = doc.createElement('input'); checkbox.type = 'checkbox';
       checkbox.checked = selected.some(s => sourceKey(s) === sourceKey(source));
       const text = doc.createElement('span');
-      text.textContent = `${readable(thread.participants?.find(p => p.id === source.fulcra_userid)?.name, 'Contact')} — ${readable(source.name, 'Incoming channel')} (${sources.indexOf(source) + 1})${source.association === 'matched' ? ' — saved match' : ''}`;
+      text.textContent = `${readable(thread.participants?.find(p => p.id === source.fulcra_userid)?.name, 'Contact')} — ${readable(source.name, 'Incoming channel')} (${sources.indexOf(source) + 1})${{ matched: ' — saved match', group: ' — this group' }[source.association] ?? ''}`;
       checkbox.addEventListener('change', () => onChange(sourceKey(source), checkbox.checked));
       label.append(checkbox, text); choices.append(label);
     }

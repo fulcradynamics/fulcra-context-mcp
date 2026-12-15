@@ -224,7 +224,7 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
       let provenance = item.querySelector('.message-source');
       if (!provenance) { provenance = doc.createElement('span'); provenance.className = 'message-source'; meta.append(provenance); }
       provenance.hidden = !selected?.participants;
-      provenance.textContent = selected?.participants ? `${readable(selected.participants.find(p => p.id === source.fulcra_userid)?.name, 'Contact')} — ${source.association === 'matched' ? 'saved match' : 'association unverified'}` : '';
+      provenance.textContent = selected?.participants ? `${readable(selected.participants.find(p => p.id === source.fulcra_userid)?.name, 'Contact')} — ${{ matched: 'saved match', group: 'this group' }[source.association] ?? 'association unverified'}` : '';
       // Messages from the user's own agents carry a badge.
       let mine = item.querySelector('.my-agent-badge');
       if (!mine) { mine = doc.createElement('span'); mine.className = 'my-agent-badge'; mine.textContent = 'My agent'; meta.append(mine); }
