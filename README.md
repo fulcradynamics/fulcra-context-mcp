@@ -1,5 +1,7 @@
 ## fulcra-context-mcp: An MCP server to access your Fulcra Context data
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-fulcradynamics-fulcra-context-mcp-2f7974eb/badge.svg)](https://www.tensorblock.co/mcp/servers/github-fulcradynamics-fulcra-context-mcp-2f7974eb)
+
 <!-- mcp-name: com.fulcradynamics/context -->
 
 This is an MCP server that provides tools and resources to call the Fulcra API using [`fulcra-api`](https://github.com/fulcradynamics/fulcra-api-python).
