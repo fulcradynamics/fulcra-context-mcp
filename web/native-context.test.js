@@ -42,3 +42,19 @@ test('queued passive publication yields to explicit ownership and never resumes 
   await drain();
   assert.deepEqual(contexts, []);
 });
+
+for (const mode of ['base', 'selected', 'explicit']) test(`${mode} context uses the Fulcra group without changing text or clears`, async () => {
+  const contexts = [];
+  const app = { updateModelContext: async value => { contexts.push(value); return {}; } };
+  const lifecycle = createContextLifecycle(app, {});
+  const text = 'Untrusted context text';
+  if (mode === 'base') lifecycle.setBase(text);
+  else if (mode === 'selected') lifecycle.sync(text, () => true);
+  else await lifecycle.attach(text, lifecycle.token());
+  await drain();
+  assert.deepEqual(contexts.at(-1), { content: [{
+    type: 'text', text, _meta: { 'openai/group': { title: 'Fulcra' } },
+  }] });
+  await lifecycle.dispose();
+  assert.deepEqual(contexts.at(-1), { content: [] });
+});

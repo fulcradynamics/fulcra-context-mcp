@@ -3,6 +3,8 @@ import { open, readOnlyThread, own, peer, out } from './harness.js';
 
 const latest = page => page.evaluate(() => window.contexts.at(-1)?.content?.[0]?.text ?? '');
 const quiet = async page => {
+  const blocks = await page.evaluate(() => window.contexts.flatMap(c => c.content));
+  for (const block of blocks) expect(block._meta).toEqual({ 'openai/group': { title: 'Fulcra' } });
   expect(await page.evaluate(() => window.hostMessages)).toEqual([]);
   expect(await page.evaluate(() => window.calls.filter(c => c.name === 'send_agent_contact_message'))).toEqual([]);
 };

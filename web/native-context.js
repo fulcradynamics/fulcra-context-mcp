@@ -73,7 +73,7 @@ export function createContextLifecycle(app, status) {
       return enqueue(async () => {
         if (disposed || epoch !== token || (passive && (pending || (needsThread && !desired?.isCurrent())))) return false;
         dirty = true; // Even a timeout is not proof of nondelivery.
-        const result = await app.updateModelContext({ content: [{ type: 'text', text }] }, options);
+        const result = await app.updateModelContext({ content: [{ type: 'text', text, _meta: { 'openai/group': { title: 'Fulcra' } } }] }, options);
         if (result?.isError) throw new Error('Context attach rejected');
         return !disposed && epoch === token;
       });
