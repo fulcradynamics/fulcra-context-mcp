@@ -21,9 +21,11 @@ class OpenAIWorkaroundMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Rewrite /mcp to /mcp/ so the Starlette mount passes "/" to the sub-app
+        # Rewrite /mcp to /mcp/ so the Starlette mount passes "/" to the sub-app.
+        # In place, as Starlette's routing changes the scope, so the middleware
+        # outside sees the route that served the request (see first_byte.py).
         if scope["path"] in self.mounts:
-            scope = dict(scope, path=scope["path"] + "/")
+            scope["path"] += "/"
 
         if scope["path"] in self.register_paths:
             logger.info(
@@ -176,6 +178,7 @@ class MCPErrorLoggingMiddleware:
             await self.app(scope, receive, send)
             return
 
+        path = scope["path"]  # as requested, before any rewrite inside
         status = 0
         chunks: list[bytes] = []
         captured = 0
@@ -194,7 +197,7 @@ class MCPErrorLoggingMiddleware:
                         "mcp_http_client_error",
                         status=status,
                         method=scope.get("method"),
-                        path=scope["path"],
+                        path=path,
                         body=b"".join(chunks).decode("utf-8", errors="replace"),
                     )
             await send(message)
