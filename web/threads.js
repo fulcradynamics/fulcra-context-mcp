@@ -48,7 +48,7 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
   // The user's own agents (unshared inbox and outbox boxes) get their own section.
   const agentsSection = doc.createElement('section');
   const agentsHeader = doc.createElement('div'); agentsHeader.className = 'section-header';
-  const agentsTitle = doc.createElement('h2'); agentsTitle.textContent = 'My agents';
+  const agentsTitle = doc.createElement('h2'); agentsTitle.textContent = 'My Agents';
   const agentsRule = doc.createElement('span'); agentsRule.className = 'section-rule'; agentsRule.setAttribute('aria-hidden', 'true');
   agentsHeader.append(agentsTitle, agentsRule);
   const agentsList = doc.createElement('ul'); agentsList.id = 'my-agents';

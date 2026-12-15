@@ -3,7 +3,7 @@ import { open, own } from './harness.js';
 
 test('own agents get their own section, badged messages and an unshared send to their inbox',async({page})=>{
  const ui=await open(page,900,{listOnly:true,myAgents:true});
- const section=ui.locator('section').filter({has:ui.getByRole('heading',{name:'My agents',exact:true})});
+ const section=ui.locator('section').filter({has:ui.getByRole('heading',{name:'My Agents',exact:true})});
  const claude=section.locator('.thread-button').filter({has:ui.locator('.thread-name',{hasText:/^Claude$/})});
  await expect(claude).toHaveCount(1);
  await expect(ui.locator('#connections .thread-name',{hasText:/^Claude$/})).toHaveCount(0);
