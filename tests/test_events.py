@@ -22,6 +22,13 @@ CATALOG = [
 ]
 
 
+SHARE_EVENT = {
+    "event": "share.create",
+    "description": "A datashare was created for you",
+    "arguments": {"type": "object", "additionalProperties": False},
+}
+
+
 class RawParams(RequestParams):
     model_config = {"extra": "allow"}
 
@@ -61,6 +68,46 @@ async def test_event_catalog_is_webhook_catalog_not_data_types(fake_fulcra, fact
     fake_fulcra.fulcra_api.assert_called_once_with(
         "/input/v1/webhook/events", method="GET", data=None
     )
+
+
+@pytest.mark.parametrize(
+    "factory,version",
+    [
+        (create_server, "2026-07-28"),
+        (create_openai_server, "2026-07-28"),
+        (create_openai_server, "2025-11-25"),
+    ],
+)
+async def test_share_create_discovery(fake_fulcra, factory, version):
+    import jsonschema
+
+    share = SHARE_EVENT
+    unknown = {**share, "event": "unsupported.event"}
+    fake_fulcra.fulcra_api.return_value = json.dumps(
+        CATALOG + [share, unknown]
+    ).encode()
+    response = await wire(factory, "events/list", {}, version)
+    record, discovered = response["result"]["events"]
+    assert record["name"] == "record.write"
+    assert discovered["name"] == share["event"]
+    assert discovered["description"] == share["description"]
+    assert discovered["inputSchema"] == share["arguments"]
+    assert discovered["delivery"] == ["webhook"]
+    payload = {
+        "datashare_id": "11111111-1111-4111-8111-111111111111",
+        "sharing_fulcra_userid": "22222222-2222-4222-8222-222222222222",
+        "sharing_fulcra_user_name": "Synthetic sharer",
+        "time_start": None,
+        "time_end": "2026-12-31T00:00:00Z",
+        "fulcra_data_types": ["Event/example"],
+        "share_all_data": False,
+    }
+    schema = discovered["payloadSchema"]
+    assert set(schema["properties"]) == set(payload)
+    assert set(schema["required"]) == set(payload)
+    jsonschema.validate(payload, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"data_type": "Event/example", "record": {}}, schema)
 
 
 async def wire(factory, method, params, version="2026-07-28"):
@@ -147,8 +194,16 @@ def verified(monkeypatch):
 
 
 @pytest.mark.parametrize("factory", [create_server, create_openai_server])
+@pytest.mark.parametrize(
+    "event,arguments",
+    [
+        ("record.write", {"data_types": ["Event/example"]}),
+        ("share.create", {}),
+        ("share.create", None),
+    ],
+)
 async def test_subscribe_verifies_callback_before_creating(
-    fake_fulcra, factory, verified
+    fake_fulcra, factory, verified, event, arguments
 ):
     import base64
 
@@ -159,7 +214,7 @@ async def test_subscribe_verifies_callback_before_creating(
 
     def backend(path, method="GET", data=None):
         if path.endswith("/events"):
-            return json.dumps(CATALOG).encode()
+            return json.dumps(CATALOG + [SHARE_EVENT]).encode()
         assert method == "POST"
         if path.endswith("/id"):
             assert not verified
@@ -179,8 +234,8 @@ async def test_subscribe_verifies_callback_before_creating(
             client,
             "events/subscribe",
             {
-                "name": "record.write",
-                "arguments": {"data_types": ["Event/example"]},
+                "name": event,
+                **({"arguments": arguments} if arguments is not None else {}),
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://example.com/callback",
@@ -201,13 +256,28 @@ async def test_subscribe_verifies_callback_before_creating(
         )
     ]
     assert saved["delivery_format"] == "mcp" and "callback_verification" not in saved
-    assert saved["arguments"] == {"data_types": ["Event/example"]}
+    assert saved["event"] == event
+    assert saved["arguments"] == (arguments or {})
     assert saved["secret"] == secret and secret not in json.dumps(subscribed)
 
 
 @pytest.mark.parametrize("factory", [create_server, create_openai_server])
+@pytest.mark.parametrize(
+    "event,stored,arguments",
+    [
+        (
+            "record.write",
+            {"data_types": ["Event/a", "Metric/b"]},
+            {
+                "data_types": ["Metric/b", "Event/a", "Event/a"],
+                "fulcra_userid": "00000000-0000-0000-0000-00000000f00d",
+            },
+        ),
+        ("share.create", None, {}),
+    ],
+)
 async def test_unsubscribe_resolves_owned_tuple_with_normalized_filters(
-    fake_fulcra, factory
+    fake_fulcra, factory, event, stored, arguments
 ):
     from conftest import FAKE_USER_ID
 
@@ -215,8 +285,8 @@ async def test_unsubscribe_resolves_owned_tuple_with_normalized_filters(
         "id": "11111111-1111-4111-8111-111111111111",
         "fulcra_userid": FAKE_USER_ID,
         "url": "https://example.com/callback",
-        "event": "record.write",
-        "arguments": {"data_types": ["Event/a", "Metric/b"]},
+        "event": event,
+        "arguments": stored,
     }
     deleted = []
 
@@ -232,11 +302,8 @@ async def test_unsubscribe_resolves_owned_tuple_with_normalized_filters(
             client,
             "events/unsubscribe",
             {
-                "name": "record.write",
-                "arguments": {
-                    "data_types": ["Metric/b", "Event/a", "Event/a"],
-                    "fulcra_userid": FAKE_USER_ID,
-                },
+                "name": event,
+                "arguments": arguments,
                 "delivery": {"url": "https://example.com/callback"},
             },
         )
@@ -441,6 +508,51 @@ async def test_unsubscribe_rejects_scalar_filters_before_deleting(fake_fulcra):
             )
     assert error.value.code == -32602
     fake_fulcra.fulcra_api.assert_not_called()
+
+
+@pytest.mark.parametrize("factory", [create_server, create_openai_server])
+@pytest.mark.parametrize(
+    "name,arguments,include_share,code",
+    [
+        ("share.create", {"data_types": ["Event/example"]}, True, -32602),
+        (
+            "share.create",
+            {"fulcra_userid": "22222222-2222-4222-8222-222222222222"},
+            True,
+            -32602,
+        ),
+        ("share.create", {}, False, -32023),
+        ("unsupported.event", {}, True, -32023),
+    ],
+)
+async def test_event_subscription_rejections(
+    fake_fulcra, factory, verified, name, arguments, include_share, code
+):
+    from mcp.shared.exceptions import MCPError
+
+    catalog = CATALOG + ([SHARE_EVENT] if include_share else [])
+    catalog += [{**SHARE_EVENT, "event": "unsupported.event"}]
+    fake_fulcra.fulcra_api.return_value = json.dumps(catalog).encode()
+    async with Client(factory()) as client:
+        with pytest.raises(MCPError) as error:
+            await request(
+                client,
+                "events/subscribe",
+                {
+                    "name": name,
+                    "arguments": arguments,
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": "https://example.com/callback",
+                        "secret": "whsec_" + "eHh4" * 8,
+                    },
+                },
+            )
+    assert error.value.code == code
+    assert not verified
+    fake_fulcra.fulcra_api.assert_called_once_with(
+        "/input/v1/webhook/events", method="GET", data=None
+    )
 
 
 async def test_openai_legacy_wire_supports_event_discovery(fake_fulcra):

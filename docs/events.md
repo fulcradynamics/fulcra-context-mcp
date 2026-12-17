@@ -1,9 +1,14 @@
 # MCP Events (webhook delivery)
 
-Events are protocol methods, not tools. The initial catalog mirrors the webhook
-API: one `record.write` event, filtered by `data_types`, `tags`, `sources` and
-optional `fulcra_userid`. Its payload is `{data_type, record}`. It is not one
-event definition per Fulcra data type.
+Events are protocol methods, not tools. Discovery fetches the webhook catalog on
+each request and exposes supported events with their upstream argument schemas:
+
+- `record.write`: filters `data_types`, `tags`, `sources` and optional
+  `fulcra_userid`; payload `{data_type, record}`.
+- `share.create`: no filters (omit `arguments` or use `{}`); notifies direct
+  recipients of a new datashare. Its payload contains `datashare_id`,
+  `sharing_fulcra_userid`, `sharing_fulcra_user_name`, nullable `time_start` and
+  `time_end`, `fulcra_data_types` and `share_all_data`, not recipient permissions.
 
 ## Protocol profiles
 
@@ -57,6 +62,10 @@ secret does.
 ## Deployment and remaining limitations
 
 Deploy input-service's subscription-ID endpoint before using subscriptions.
+For `share.create`, deploy input-service support before user-service publication.
+Publication is best effort, group recipients are not notified, and removing a
+share does not cancel a notification already queued. Re-read current access
+before using the event as a discovery hint.
 The network-origin SSRF risk for internal Cloud Run destinations (public
 hostnames that accept VPC traffic) is **not fixed here**: isolate both
 verification and final delivery from the VPC before treating arbitrary callback
@@ -65,7 +74,7 @@ URLs as production-safe.
 Deliberately deferred: replay/poll/push, list-change notifications, webhook
 termination notices on access revocation, delivery-status telemetry, overlapping
 old/new key signatures during rotation, concurrent-challenge coalescing and
-destination rate limits. The backend still
+destination rate limits. For `record.write`, the backend
 rechecks data access at delivery and drops unauthorized deliveries; it does not
 yet send a standard `terminated` control envelope. Actual native ChatGPT
 subscription/agent activation remains an acceptance step, separate from tests.
