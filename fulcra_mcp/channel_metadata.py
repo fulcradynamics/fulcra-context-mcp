@@ -32,17 +32,24 @@ def parse_metadata(description):
     return marker[2] if marker else {}
 
 
-def my_agent(description):
-    """One of the user's own agents' unshared boxes, as {'agent', 'box'}, or None."""
+def internal_channel(description):
+    """The name of an unshared channel for the user and their own agents, or None."""
     try:
-        span = field_span(description, 'my_agent')
+        span = field_span(description, 'internal_channel')
     except ValueError:
         return None
     value = span[2] if span else None
-    if (not isinstance(value, dict) or set(value) != {'agent', 'box'} or value['box'] not in ('inbox', 'outbox')
-            or not isinstance(value['agent'], str) or not value['agent'].strip() or len(value['agent']) > 80):
+    if (not isinstance(value, dict) or set(value) != {'name'} or not isinstance(value['name'], str)
+            or not value['name'].strip() or len(value['name']) > 80):
         return None
-    return value
+    return value['name']
+
+
+def internal_label(name):
+    """Display name of an internal channel; matches web/channel-metadata.js."""
+    if name == 'default':
+        return 'All my agents'
+    return name.removeprefix('workspace:') + ' workspace' if name.startswith('workspace:') else name
 
 
 def is_template(description):

@@ -40,12 +40,12 @@ def _authorize(api, own, peer, outbox, expected_peer_userids=None):
         raise ValueError('Channel is not recordable.')
     shares = api.get_datashares()
     if peer == own:
-        # Only one of the user's own agents' inboxes takes the user's messages without a share.
-        from .channel_metadata import my_agent
-        if (expected_peer_userids is None and (my_agent(entry.get('description')) or {}).get('box') == 'inbox'
+        # The user and their own agents write to unshared internal channels without a share.
+        from .channel_metadata import internal_channel
+        if (expected_peer_userids is None and internal_channel(entry.get('description'))
                 and not any(outbox in (s.get('fulcra_data_types') or []) for s in shares)):
             return entry
-        raise ValueError("Only your own agent's unshared inbox takes messages without a share.")
+        raise ValueError("Only an unshared internal channel takes messages without a share.")
     expected = expected_peer_userids if expected_peer_userids is not None else [peer]
     if (not isinstance(expected, list) or not expected or len(expected) > 32
             or any(not _uuid(p) or p == own for p in expected)

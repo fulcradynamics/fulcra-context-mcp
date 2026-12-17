@@ -1,7 +1,7 @@
 import { parseContactIdentifier, threadIdentifier } from './contact-identifier.js';
 import { CONNECTION_PREFIXES, LEGACY_OUTBOX_PATTERN } from './connection-compatibility.js';
 import { fieldSpan } from './description-fields.js';
-import { channelMetadata, isInvitationTemplate, myAgentBox } from './channel-metadata.js';
+import { channelMetadata, internalChannel, internalLabel, isInvitationTemplate } from './channel-metadata.js';
 import { parseSetupSession } from './setup-session.js';
 import { parseStatus, aggregateStatus } from './contact-status.js';
 
@@ -110,14 +110,12 @@ export async function discoverThreads(app) {
     const source = { id: entry.id, name: entry.name, fulcra_userid: owner, direction,
       ...(identifier ? { identifier } : {}) };
     const connection = isConnection(entry);
-    // The user's own agents use unshared boxes in this account: the user writes to an
-    // agent's inbox and reads its outbox.
-    const box = connection && owner === own ? myAgentBox(entry.description) : undefined;
-    if (box) {
-      const peer = 'agent:' + box.agent;
-      if (!threads.has(peer)) threads.set(peer, { peer, sources: [], warnings: [], myAgent: box.agent });
-      threads.get(peer).sources.push({ ...source, own: true,
-        ...(box.box === 'inbox' ? { direction: 'Outgoing' } : { direction: 'Incoming', association: 'my agent' }) });
+    // The user and their own agents read and write the same unshared internal channel.
+    const internal = connection && owner === own ? internalChannel(entry.description) : undefined;
+    if (internal) {
+      const peer = 'internal:' + internal;
+      if (!threads.has(peer)) threads.set(peer, { peer, sources: [], warnings: [], internal, identifier: internalLabel(internal) });
+      threads.get(peer).sources.push({ ...source, own: true, internal: true });
       continue;
     }
     if (connection) {
@@ -191,8 +189,8 @@ export async function discoverThreads(app) {
         && s.matchedPeers?.some(p => p.fulcra_userid === source.fulcra_userid && p.data_type === source.id)).map(s => s.id);
       if (matchedOutboxes.length) Object.assign(source, { matchedOutboxes, association: 'matched' });
     }
-    const identifier = threadIdentifier(thread.participants ? thread.sources.filter(s => s.direction === 'Outgoing') : thread.sources)
-      ?? thread.myAgent;
+    const identifier = thread.internal ? thread.identifier
+      : threadIdentifier(thread.participants ? thread.sources.filter(s => s.direction === 'Outgoing') : thread.sources);
     thread.assessment = aggregateStatus(thread.sources);
     if (identifier) thread.identifier = identifier;
     // tools.py _slim_share exposes an account-owner name, not an agent name.
@@ -202,8 +200,8 @@ export async function discoverThreads(app) {
     if (names.size === 1) thread.accountName = [...names][0];
     thread.warnings.push(...warnings);
     if (thread.participants) thread.warnings.push('Own audience only. Incoming channels may have saved matches; remote audiences are not verified. Select which incoming channels to read below. Matching names are not proof.');
-    else if (!thread.myAgent && thread.sources.some(s => s.direction === 'Incoming')) thread.warnings.push('Incoming channel co-recipients are not disclosed by the service; this is not a verified complete roster.');
-    for (const direction of ['Incoming', 'Outgoing']) {
+    else if (thread.sources.some(s => s.direction === 'Incoming')) thread.warnings.push('Incoming channel co-recipients are not disclosed by the service; this is not a verified complete roster.');
+    for (const direction of thread.internal ? [] : ['Incoming', 'Outgoing']) {
       if (!thread.sources.some(s => s.direction === direction)) thread.warnings.push(`Conversation incomplete — missing ${direction.toLowerCase()} channel for this peer.`);
     }
   }

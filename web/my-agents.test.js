@@ -6,42 +6,34 @@ import { createLatestReader } from './conversation.js';
 import schema from '../tests/fixtures/connection-schema.json' with { type: 'json' };
 
 const own = '00000000-0000-4000-8000-000000000001';
-const box = (n, agent, kind) => ({ id: `Event/00000000-0000-4000-8000-00000000000${n}`, name: `connect-our-agents: my agent ${kind} ${agent}`,
-  description: `Agent contact channel\nMy agent: ${JSON.stringify({ agent, box: kind })}`, ...schema });
-function app(catalog, calls = []) {
+const channel = (n, name) => ({ id: `Event/00000000-0000-4000-8000-00000000000${n}`, name: `channel ${name}`,
+  description: `Agent contact channel\nInternal channel: ${JSON.stringify({ name })}`, ...schema });
+function app(catalog, calls = [], records = []) {
   return { callServerTool: async ({ name, arguments: args }) => {
     calls.push({ name, args });
     const text = name === 'get_data_catalog'
       ? 'Available data types, grouped by compatible tool: ' + JSON.stringify({ 'data types usable with: get_records': catalog })
       : name === 'list_shares' ? 'Shares: ' + JSON.stringify({ own_fulcra_userid: own, outgoing: [], incoming: [] })
-      : `Records for ${args.data_type} from start to end: []`;
+      : `Records for ${args.data_type} from start to end: ${JSON.stringify(records)}`;
     return { content: [{ type: 'text', text }] };
   } };
 }
 
-test('own agents\' unshared boxes are a contact: write to the inbox, read the outbox', async () => {
-  const [inbox, outbox] = [box(1, 'Claude', 'inbox'), box(2, 'Claude', 'outbox')];
-  const discovery = pendingContacts(await discoverThreads(app([inbox, outbox])));
+test('each internal channel is a connected contact, read and written in this account', async () => {
+  const [main, workspace] = [channel(1, 'default'), channel(2, 'workspace:research')];
+  const discovery = pendingContacts(await discoverThreads(app([main, workspace])));
   assert.deepEqual(discovery.pending, []);
-  const [thread] = discovery.threads;
-  assert.equal(thread.peer, 'agent:Claude');
-  assert.equal(thread.myAgent, 'Claude');
-  assert.equal(thread.identifier, 'Claude');
-  assert.deepEqual(thread.sources.map(s => [s.id, s.direction, s.fulcra_userid]),
-    [[inbox.id, 'Outgoing', own], [outbox.id, 'Incoming', own]]);
+  assert.deepEqual(discovery.threads.map(t => [t.peer, t.identifier, t.sources.map(s => s.id)]),
+    [['internal:default', 'All my agents', [main.id]], ['internal:workspace:research', 'research workspace', [workspace.id]]]);
+  assert.deepEqual(discovery.threads[0].warnings, []);
 });
 
-test('an inbox with no outbox yet is pending', async () => {
-  const discovery = pendingContacts(await discoverThreads(app([box(1, 'Claude', 'inbox')])));
-  assert.deepEqual(discovery.threads, []);
-  assert.equal(discovery.pending[0].state, 'My agent — waiting for its outbox');
-});
-
-test('own boxes are read from this account, without a peer user ID', async () => {
+test('the user\'s posts are outgoing and their agents\' are incoming, read without a peer user ID', async () => {
   const calls = [];
-  const { threads: [thread] } = await discoverThreads(app([box(1, 'Claude', 'inbox'), box(2, 'Claude', 'outbox')], calls));
-  await createLatestReader(app([], calls))(thread.sources);
-  const reads = calls.filter(c => c.name === 'get_records');
-  assert.equal(reads.length, 2);
-  assert.ok(reads.every(c => c.args.fulcra_userid === undefined));
+  const records = [{ id: 'a', start_time: '2026-10-13T11:00:00Z', sender: 'Claude', kind: 'message', body: 'Blocked.' },
+    { id: 'b', start_time: '2026-10-13T11:30:00Z', sender: 'user', kind: 'reply', body: 'Use March.', in_reply_to: 'a' }];
+  const { threads: [thread] } = await discoverThreads(app([channel(1, 'default')], calls));
+  const messages = await createLatestReader(app([], calls, records), Date.parse('2026-10-13T12:00:00Z'))(thread.sources);
+  assert.deepEqual(messages.map(m => [m.record.id, m.direction]), [['b', 'Outgoing'], ['a', 'Incoming']]);
+  assert.ok(calls.filter(c => c.name === 'get_records').every(c => c.args.fulcra_userid === undefined));
 });

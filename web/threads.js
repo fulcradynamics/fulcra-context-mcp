@@ -45,7 +45,7 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
   legacySection.append(legacyHeader, legacyHelp, legacyList); pendingSection.after(legacySection);
   legacySection.hidden = true;
   const legacyRows = new Map();
-  // The user's own agents (unshared inbox and outbox boxes) get their own section.
+  // Internal channels, shared by the user and their own agents, get their own section.
   const agentsSection = doc.createElement('section');
   const agentsHeader = doc.createElement('div'); agentsHeader.className = 'section-header';
   const agentsTitle = doc.createElement('h2'); agentsTitle.textContent = 'My Agents';
@@ -54,7 +54,7 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
   const agentsList = doc.createElement('ul'); agentsList.id = 'my-agents';
   agentsSection.append(agentsHeader, agentsList); pendingSection.before(agentsSection);
   agentsSection.hidden = true;
-  const listFor = thread => thread.myAgent ? agentsList : list;
+  const listFor = thread => thread.internal ? agentsList : list;
 
   let disposed = false, disposal, lastSuccess, nextRow = 0, firstLoad = true;
   // Contacts-list refresh state, mirroring the messages view: a failed discovery
@@ -236,8 +236,8 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
         listFailed = false; listWarnings = discovery.warnings.join(' '); renderConnectionStatus();
         if (doc.visibilityState !== 'visible') return true;
         loadingEl.hidden = !firstLoad;
-        list.hidden = ![...rows.values()].some(e => !e.thread.myAgent); empty.hidden = true;
-        agentsSection.hidden = ![...rows.values()].some(e => e.thread.myAgent);
+        list.hidden = ![...rows.values()].some(e => !e.thread.internal); empty.hidden = true;
+        agentsSection.hidden = ![...rows.values()].some(e => e.thread.internal);
         // Previews never hold up the open conversation's next refresh.
         void refreshPreviews(discovery).then(() => {
           if (disposed) return;

@@ -11,16 +11,19 @@ export function channelMetadata(description) {
   } catch { return {}; }
 }
 
-// One of the user's own agents' unshared boxes, as { agent, box }.
-export function myAgentBox(description) {
+// The name of an unshared channel for the user and their own agents.
+export function internalChannel(description) {
   try {
-    const value = fieldSpan(description, 'my_agent')?.[2];
-    if (!value || typeof value !== 'object' || Object.keys(value).sort().join() !== 'agent,box'
-      || !['inbox', 'outbox'].includes(value.box) || typeof value.agent !== 'string'
-      || !value.agent.trim() || value.agent.length > 80) return undefined;
-    return value;
+    const value = fieldSpan(description, 'internal_channel')?.[2];
+    if (!value || typeof value !== 'object' || Object.keys(value).join() !== 'name'
+      || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80) return undefined;
+    return value.name;
   } catch { return undefined; }
 }
+
+// Matches internal_label in fulcra_mcp/channel_metadata.py.
+export const internalLabel = name => name === 'default' ? 'All my agents'
+  : name.startsWith('workspace:') ? `${name.slice('workspace:'.length)} workspace` : name;
 
 export const isInvitationTemplate = entry => entry.name === 'connect-our-agents-standing-invitation'
   || channelMetadata(entry.description).invitation?.prefix === 'open_invitation';

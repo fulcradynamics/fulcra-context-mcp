@@ -231,10 +231,12 @@ def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, m
     assert api.description == 'connect-agents-with-anyone channel\n\n[mesh_identifier: "Alex"]'
 
 
-@pytest.mark.parametrize('box,shared,status', [('inbox', False, 'posted'), ('outbox', False, 'rejected'), ('inbox', True, 'rejected')])
-def test_own_agent_inbox_takes_the_users_messages_without_a_share(api, box, shared, status):
+@pytest.mark.parametrize('field,shared,status', [('Internal channel: {"name":"default"}', False, 'posted'),
+                                                 ('Contact label: "Claude"', False, 'rejected'),
+                                                 ('Internal channel: {"name":"default"}', True, 'rejected')])
+def test_internal_channel_takes_messages_without_a_share(api, field, shared, status):
     resolve = api.resolve_data_type
-    api.resolve_data_type = lambda *a, **kw: [dict(e, description=f'Agent contact channel\nMy agent: {{"agent":"Claude","box":"{box}"}}')
+    api.resolve_data_type = lambda *a, **kw: [dict(e, description=f'Agent contact channel\n{field}')
                                                for e in resolve(*a, **kw)]
     if not shared:
         api.shares = []

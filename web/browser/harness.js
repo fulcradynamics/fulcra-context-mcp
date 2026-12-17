@@ -74,7 +74,7 @@ export async function open(page, width=900, { listOnly = false, waitForContacts 
      {id:'Event/navigation-in',name:'Quiet contact',fulcra_userid:'navigation-peer',description:'connect-agents-with-anyone channel'},
     ] : []),
     ...(window.direct ? [{id:out.slice(0,-1)+'9',name:'Direct',description:'connect-agents-with-anyone channel'}] : []),
-    ...(window.myAgents ? ['inbox','outbox'].map(box=>({id:'Event/my-agent-'+box,name:'connect-our-agents: my agent '+box+' Claude',description:'Agent contact channel\nMy agent: '+JSON.stringify({agent:'Claude',box})})) : []),
+    ...(window.myAgents ? [{id:'Event/my-agents',name:'connect-our-agents: my agents',description:'Agent contact channel\nInternal channel: {"name":"default"}'}] : []),
     ...[...(window.excludeOwn ? [] : [out]),...(window.second ? [out.slice(0,-1)+'8'] : [])].map(id=>({id,name:'Planning',description:'connect-agents-with-anyone channel\n'+(window.contactStatus?'[contact_status: '+JSON.stringify(window.contactStatus)+']\n':'')+'[mesh_identifier: "'+(window.unnamed ? peer : 'Weekend')+'"]'})),
     ...[peer,other].map(fulcra_userid=>({id:incoming,name:'<img src=x onerror=alert(1)>',fulcra_userid,description:'connect-agents-with-anyone channel'}))]});
    if(name==='list_shares')text='Shares: '+JSON.stringify({own_fulcra_userid:own,outgoing:[
@@ -91,8 +91,8 @@ export async function open(page, width=900, { listOnly = false, waitForContacts 
      outgoing:[out,secondOut].map(id=>({share_all_data:false,data_types:[id],with_user_ids:[peer]})),
      incoming:[incoming,secondIn].map(id=>({sharing_fulcra_userid:peer,grant_type:'user',data_types:[id]}))});
    }
-   if(name==='get_records' && a.data_type.startsWith('Event/my-agent-')) {
-    const records = a.data_type.endsWith('outbox') ? [{id:'00000000-0000-4000-8000-0000000000a1',start_time:'2026-10-13T11:30:00Z',sender:'Claude',kind:'message',body:'Blocked: which staging database should I migrate?'}] : [];
+   if(name==='get_records' && a.data_type==='Event/my-agents') {
+    const records = [{id:'00000000-0000-4000-8000-0000000000a1',start_time:'2026-10-13T11:30:00Z',sender:'Claude',kind:'message',body:'Blocked: which staging database should I migrate?'}];
     text = `Records for ${a.data_type} from start to end: ` + JSON.stringify(a.latest ? records.slice(-1) : records);
    } else if(name==='get_records') {
     if(window.failReads || (window.failHistory && !a.latest)) { reply(r.id,{isError:true,content:[{type:'text',text:'Synthetic read failure'}]}); return; }

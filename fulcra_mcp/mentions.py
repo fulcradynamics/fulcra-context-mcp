@@ -12,7 +12,7 @@ from fastmcp.tools import ToolResult
 
 from .tools import get_data_catalog, list_shares
 from .contact_identifier import parse_contact_identifier
-from .channel_metadata import is_template, my_agent
+from .channel_metadata import internal_channel, internal_label, is_template
 
 
 mentions_mcp = FastMCP("Agents I Know mentions")
@@ -89,10 +89,10 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
                 continue
             peer = entry.get("fulcra_userid") or own
             outgoing = peer == own
-            box = my_agent(entry.get('description')) if outgoing else None
-            if box:
-                # The user's own agents use unshared boxes in this account.
-                peer = 'agent:' + box['agent']
+            name = internal_channel(entry.get('description')) if outgoing else None
+            if name:
+                # The user and their own agents share unshared internal channels in this account.
+                peer = 'internal:' + name
             elif outgoing:
                 covering = [s for s in shares["outgoing"] if s.get("share_all_data") is True
                             or any(t in s.get('data_types', []) for t in (entry['id'], 'Event', 'Event/*', '*'))]
@@ -121,8 +121,8 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
     for peer in sorted(peers):
         # Match web/contact-identifier.js: own/outgoing first, then exact type ID.
         identifier = min(peers[peer], key=lambda candidate: candidate[:2])[2] if peers[peer] else None
-        if peer.startswith('agent:'):
-            threads[peer] = 'My agent: ' + (identifier or peer.removeprefix('agent:'))
+        if peer.startswith('internal:'):
+            threads[peer] = 'My Agents: ' + internal_label(peer.removeprefix('internal:'))
         elif peer.startswith('connection:'):
             people = json.loads(peer.removeprefix('connection:'))
             labels = []
@@ -138,7 +138,7 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
 
 
 def _thread_key(peer: str) -> str:
-    return "thread_id" if peer.startswith(('connection:', 'agent:')) else "peer_fulcra_userid"
+    return "thread_id" if peer.startswith(('connection:', 'internal:')) else "peer_fulcra_userid"
 
 
 @mentions_mcp.tool(

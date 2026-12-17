@@ -228,7 +228,7 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
       // Messages from the user's own agents carry a badge.
       let mine = item.querySelector('.my-agent-badge');
       if (!mine) { mine = doc.createElement('span'); mine.className = 'my-agent-badge'; mine.textContent = 'My agent'; meta.append(mine); }
-      mine.hidden = !(incoming && selected?.myAgent);
+      mine.hidden = !(incoming && selected?.internal);
       // Optimistic send state for outgoing posts.
       let badge = item.querySelector('.send-badge');
       if (state && !badge) { badge = doc.createElement('span'); badge.className = 'send-badge'; meta.append(badge); }
@@ -281,7 +281,7 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
     rosterWarning.textContent = thread.warnings.filter(w => /audiences|co-recipients/.test(w)).join(' ');
     rosterWarning.hidden = !rosterWarning.textContent;
     converted.hidden = !thread.convertedFrom?.length;
-    endButton.hidden = Boolean(thread.participants || thread.myAgent) || !availableSources(thread).some(s => s.direction === 'Outgoing');
+    endButton.hidden = Boolean(thread.participants || thread.internal) || !availableSources(thread).some(s => s.direction === 'Outgoing');
     refreshLegacyHandoff();
   };
   // The thread's current topic (latest meaningful one), shown under the name.
@@ -295,7 +295,8 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
     ready = canSend;
     const draft = drafts.get(selected.peer);
     const assumed = hostAgent(app, inviter);
-    activeViewer = viewingAgent(result.messages, draft.viewingAgent, assumed);
+    // The user posts to internal channels as `user`, which their agents reserve for them.
+    activeViewer = selected.internal ? 'user' : viewingAgent(result.messages, draft.viewingAgent, assumed);
     readingSummary.textContent = `Message addressing — viewing as ${activeViewer}${!draft.viewingAgent && activeViewer === assumed ? ' (assumption; change here)' : ''}`;
     if (viewer.value !== activeViewer && doc.activeElement !== viewer) viewer.value = activeViewer;
     // The per-message "sent" badge reflects confirmation; no separate status line.
