@@ -1,6 +1,7 @@
 import { createThreadComposer } from './thread-composer.js';
 import { contactName, readable, contactIdentity } from './contact-identity.js';
 import { hostAgent, messageAddressing, viewingAgent } from './addressing.js';
+import { originLabel } from './host-label.js';
 import { incomingSelector, selectedSources, availableSources, sourceKey } from './incoming-sources.js';
 import { renderStatus as renderAssessment } from './contact-status.js';
 import { readConversation } from './conversation.js';
@@ -206,11 +207,14 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
       item.classList.toggle('incoming', incoming);
       item.classList.toggle('outgoing', !incoming);
 
-      // Under the date: the sending agent name, when it differs from the contact.
-      const showSender = incoming && typeof record.sender === 'string' && record.sender.trim()
-        && record.sender !== (selected?.identifier || selected?.peer);
-      sender.textContent = showSender ? readable(record.sender, 'Contact') : '';
-      sender.hidden = !showSender;
+      // Under the date: the app a person posted from directly, or the sending agent's name when it
+      // differs from the contact.
+      const origin = record.sender === 'user' ? originLabel(record) : undefined;
+      const senderText = origin ? `${incoming ? '' : 'You '}via ${readable(origin, 'an app')}`
+        : incoming && typeof record.sender === 'string' && record.sender.trim() && record.sender !== 'user'
+          && record.sender !== (selected?.identifier || selected?.peer) ? readable(record.sender, 'Contact') : '';
+      sender.textContent = senderText;
+      sender.hidden = !senderText;
       const addressing = messageAddressing(record, activeViewer);
       item.classList.toggle('addressed-to-viewer', addressing === 'addressed');
       item.classList.toggle('addressed-to-others', addressing === 'other');

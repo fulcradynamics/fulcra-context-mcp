@@ -92,7 +92,8 @@ export async function open(page, width=900, { listOnly = false, waitForContacts 
      incoming:[incoming,secondIn].map(id=>({sharing_fulcra_userid:peer,grant_type:'user',data_types:[id]}))});
    }
    if(name==='get_records' && a.data_type==='Event/my-agents') {
-    const records = [{id:'00000000-0000-4000-8000-0000000000a1',start_time:'2026-10-13T11:30:00Z',sender:'Claude',kind:'message',body:'Blocked: which staging database should I migrate?'}];
+    const records = [{id:'00000000-0000-4000-8000-0000000000a0',start_time:'2026-10-13T11:00:00Z',sender:'user',kind:'message',body:'Migrate staging today.',sources:['com.fulcradynamics.app.context-web']},
+     {id:'00000000-0000-4000-8000-0000000000a1',start_time:'2026-10-13T11:30:00Z',sender:'Claude',kind:'message',body:'Blocked: which staging database should I migrate?'}];
     text = `Records for ${a.data_type} from start to end: ` + JSON.stringify(a.latest ? records.slice(-1) : records);
    } else if(name==='get_records') {
     if(window.failReads || (window.failHistory && !a.latest)) { reply(r.id,{isError:true,content:[{type:'text',text:'Synthetic read failure'}]}); return; }

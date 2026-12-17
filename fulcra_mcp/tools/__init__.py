@@ -408,7 +408,8 @@ def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body:
                     in_reply_to: str | None = None,
                     pri: Literal["P1", "P2", "P3"] = "P2", slug: str | None = None,
                     artifacts: list[dict] | None = None,
-                    expected_peer_userids: list[str] | None = None) -> dict:
+                    expected_peer_userids: list[str] | None = None,
+                    app: str | None = None) -> dict:
     """Post to an existing exact-audience Event channel. Only status=posted confirms
     own-channel readback, not peer delivery. Uncertain retries: bounded, same mid
     and payload; never bypass denial. Replies/acks target messages/replies, not acks.
@@ -427,6 +428,7 @@ def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body:
         pri: P1 urgent, P2 normal, P3 low.
         slug: Topic; defaults to chat, including replies.
         artifacts: File references: path, optional version/owner. No new shares.
+        app: Lowercase app the user posts from directly (sender user), e.g. chatgpt; added to the record's sources.
     """
     from ..connection import send
     fulcra = get_fulcra_object()
@@ -434,7 +436,7 @@ def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body:
                 sender=sender, body=body, mid=mid, recipients=recipients,
                 expected_peer_userids=expected_peer_userids,
                 kind=kind, in_reply_to=in_reply_to, pri=pri, slug=slug,
-                artifacts=artifacts)
+                artifacts=artifacts, app=app)
 
 
 

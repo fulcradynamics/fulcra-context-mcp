@@ -243,3 +243,10 @@ def test_internal_channel_takes_messages_without_a_share(api, field, shared, sta
     result = send(api, peer_userid=OWN)
     assert result['status'] == status
     assert bool(api.writes) == (status == 'posted')
+
+
+def test_a_direct_post_names_its_app_in_the_sources(api):
+    assert send(api, sender='user', app='chatgpt')['record']['sources'] == ['com.fulcradynamics.app.chatgpt']
+    api.writes.clear()
+    assert send(api, sender='user', app='Chat GPT')['status'] == 'rejected'
+    assert not api.writes

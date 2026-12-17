@@ -70,8 +70,7 @@ metadata a prerequisite:
 - The user and their own agents share unshared internal channels in the user's
   account, each marked by `Internal channel: {"name":"<name>"}` (`default`, or e.g.
   `workspace:<name>`). Each is one contact (`internal:<name>`) under **My Agents**.
-  The panel reads and writes the same channel and posts as `user`, the sender name
-  agents reserve for the user's direct posts; other senders' messages are badged
+  The panel reads and writes the same channel; other senders' messages are badged
   **My agent**. The server accepts the user's own ID as the peer only for an unshared
   internal channel. Ending one from the panel is not offered.
 - Names and contact labels (including legacy `mesh_identifier`) are untrusted display text, never identity. See the [description format](channel-description-format.md).
@@ -102,6 +101,14 @@ Messages use the SDK `CHANNEL_FIELDS` schema (`id`, `sender`, `kind`, `body`, pl
 optional `recipients`, `topic`, `priority`, `in_reply_to`, `artifacts`). Bodies
 render literally.
 
+The panel is the user posting directly, so its messages, replies and acks are sent
+as `user`, the sender name agents reserve for the user, with
+`com.fulcradynamics.app.<host>` (e.g. `chatgpt`) in the record's `sources`. Under a
+`user` message the panel shows the app it came from (**You via ChatGPT**, or
+**via Context Web** for the other person's post) instead of a sender name. The
+**Your agent name** setting names the host's agent for addressing and chat
+handoffs only.
+
 Opening a contact immediately shows its existing list-preview message, if that
 source is still selected, while the normal history read runs. The preview is
 incomplete context, not a completed read or an acknowledgement; returned history
@@ -127,6 +134,7 @@ send path:
 - Exact UUIDs and owned `Event/<uuid>` channels. Multiparty sends need the full
   `expected_peer_userids`; an optional target peer selects within that audience.
 - Body 1–4000 characters, sender up to 128. Omitted recipients means everyone.
+  An optional lowercase `app` adds `com.fulcradynamics.app.<app>` to the sources.
 - Reply/ack targets are exact, case-preserved UUID references, not delivery
   prerequisites. No peer record, catalog or schema lookup is made to send them;
   dangling, old or non-message targets do not block posting. Topic defaults to
