@@ -27,7 +27,7 @@ PAYLOAD_SCHEMAS = {
         "properties": {"data_type": {"type": "string"}, "record": {"type": "object"}},
         "required": ["data_type", "record"],
     },
-    "share.create": {
+    "share.received": {
         "type": "object",
         "properties": {
             "datashare_id": {"type": "string", "format": "uuid"},

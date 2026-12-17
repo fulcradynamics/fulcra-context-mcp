@@ -5,7 +5,7 @@ each request and exposes supported events with their upstream argument schemas:
 
 - `record.write`: filters `data_types`, `tags`, `sources` and optional
   `fulcra_userid`; payload `{data_type, record}`.
-- `share.create`: no filters (omit `arguments` or use `{}`); notifies direct
+- `share.received`: no filters (omit `arguments` or use `{}`); notifies direct
   recipients of a new datashare. Its payload contains `datashare_id`,
   `sharing_fulcra_userid`, `sharing_fulcra_user_name`, nullable `time_start` and
   `time_end`, `fulcra_data_types` and `share_all_data`, not recipient permissions.
@@ -62,7 +62,7 @@ secret does.
 ## Deployment and remaining limitations
 
 Deploy input-service's subscription-ID endpoint before using subscriptions.
-For `share.create`, deploy input-service support before user-service publication.
+For `share.received`, deploy input-service support before user-service publication.
 Publication is best effort, group recipients are not notified, and removing a
 share does not cancel a notification already queued. Re-read current access
 before using the event as a discovery hint.

@@ -6,7 +6,7 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 
 ## 1.22.0 release notes
 
-- Expose `share.create` through MCP Events with no subscription filters and its
+- Expose `share.received` through MCP Events with no subscription filters and its
   own payload schema, using the existing callback verification and subscription
   lifecycle on standard and OpenAI endpoints.
 

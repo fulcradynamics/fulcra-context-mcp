@@ -23,7 +23,7 @@ CATALOG = [
 
 
 SHARE_EVENT = {
-    "event": "share.create",
+    "event": "share.received",
     "description": "A datashare was created for you",
     "arguments": {"type": "object", "additionalProperties": False},
 }
@@ -198,8 +198,8 @@ def verified(monkeypatch):
     "event,arguments",
     [
         ("record.write", {"data_types": ["Event/example"]}),
-        ("share.create", {}),
-        ("share.create", None),
+        ("share.received", {}),
+        ("share.received", None),
     ],
 )
 async def test_subscribe_verifies_callback_before_creating(
@@ -273,7 +273,7 @@ async def test_subscribe_verifies_callback_before_creating(
                 "fulcra_userid": "00000000-0000-0000-0000-00000000f00d",
             },
         ),
-        ("share.create", None, {}),
+        ("share.received", None, {}),
     ],
 )
 async def test_unsubscribe_resolves_owned_tuple_with_normalized_filters(
@@ -514,14 +514,14 @@ async def test_unsubscribe_rejects_scalar_filters_before_deleting(fake_fulcra):
 @pytest.mark.parametrize(
     "name,arguments,include_share,code",
     [
-        ("share.create", {"data_types": ["Event/example"]}, True, -32602),
+        ("share.received", {"data_types": ["Event/example"]}, True, -32602),
         (
-            "share.create",
+            "share.received",
             {"fulcra_userid": "22222222-2222-4222-8222-222222222222"},
             True,
             -32602,
         ),
-        ("share.create", {}, False, -32023),
+        ("share.received", {}, False, -32023),
         ("unsupported.event", {}, True, -32023),
     ],
 )
