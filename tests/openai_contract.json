@@ -220,6 +220,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "app": {
+            "description": "Lowercase app the user posts from directly (sender user), e.g. chatgpt; added to the record's sources.",
+            "type": "string"
           }
         },
         "required": [
