@@ -7,8 +7,8 @@ import { internalChannel } from './channel-metadata.js';
 import schema from '../tests/fixtures/connection-schema.json' with { type: 'json' };
 
 const own = '00000000-0000-4000-8000-000000000001';
-const channel = (n, name) => ({ id: `Event/00000000-0000-4000-8000-00000000000${n}`, name: `channel ${name}`,
-  description: `Agent contact channel\nInternal channel: ${JSON.stringify({ name })}`, ...schema });
+const channel = (n, name, agents) => ({ id: `Event/00000000-0000-4000-8000-00000000000${n}`, name: `channel ${name}`,
+  description: `Agent contact channel\nInternal channel: ${JSON.stringify({ name, ...(agents ? { agents } : {}) })}`, ...schema });
 function app(catalog, calls = [], records = []) {
   return { callServerTool: async ({ name, arguments: args }) => {
     calls.push({ name, args });
@@ -21,12 +21,13 @@ function app(catalog, calls = [], records = []) {
 }
 
 test('each internal channel is a connected contact, read and written in this account', async () => {
-  const [main, workspace] = [channel(1, 'general'), channel(2, 'workspace:research')];
+  const [main, workspace] = [channel(1, 'general', ['Claude', 'alice-hermes']), channel(2, 'workspace:research')];
   const discovery = pendingContacts(await discoverThreads(app([main, workspace])));
   assert.deepEqual(discovery.pending, []);
   assert.deepEqual(discovery.threads.map(t => [t.peer, t.identifier, t.sources.map(s => s.id)]),
     [['internal:general', 'general', [main.id]], ['internal:workspace:research', 'research workspace', [workspace.id]]]);
   assert.deepEqual(discovery.threads[0].warnings, []);
+  assert.deepEqual(discovery.threads.map(t => t.members), [['Claude', 'alice-hermes'], []]);
 });
 
 test('the user\'s posts are outgoing and their agents\' are incoming, read without a peer user ID', async () => {

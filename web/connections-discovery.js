@@ -1,7 +1,7 @@
 import { parseContactIdentifier, threadIdentifier } from './contact-identifier.js';
 import { CONNECTION_PREFIXES, LEGACY_OUTBOX_PATTERN } from './connection-compatibility.js';
 import { fieldSpan } from './description-fields.js';
-import { channelMetadata, internalChannel, internalLabel, isInvitationTemplate } from './channel-metadata.js';
+import { channelMetadata, internalChannel, internalLabel, internalMembers, isInvitationTemplate } from './channel-metadata.js';
 import { parseSetupSession } from './setup-session.js';
 import { parseStatus, aggregateStatus } from './contact-status.js';
 
@@ -114,8 +114,10 @@ export async function discoverThreads(app) {
     const internal = connection && owner === own ? internalChannel(entry.description) : undefined;
     if (internal) {
       const peer = 'internal:' + internal;
-      if (!threads.has(peer)) threads.set(peer, { peer, sources: [], warnings: [], internal, identifier: internalLabel(internal) });
-      threads.get(peer).sources.push({ ...source, own: true, internal: true });
+      if (!threads.has(peer)) threads.set(peer, { peer, sources: [], warnings: [], internal, identifier: internalLabel(internal), members: [] });
+      const thread = threads.get(peer);
+      thread.sources.push({ ...source, own: true, internal: true });
+      thread.members = [...new Set([...thread.members, ...internalMembers(entry.description)])];
       continue;
     }
     if (connection) {

@@ -70,6 +70,7 @@ metadata a prerequisite:
 - The user and their own agents share unshared internal channels in the user's
   account, each marked by `Internal channel: {"name":"<name>","agents":[...]}` (`general`, or e.g.
   `workspace:<name>`). Each is one contact (`internal:<name>`) under **My Agents**.
+  Its row lists its members ("You, Claude") between the name and the latest message.
   The panel reads and writes the same channel; other senders' messages are badged
   **My agent**. The server accepts the user's own ID as the peer only for an unshared
   internal channel. Ending one from the panel is not offered.

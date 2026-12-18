@@ -24,6 +24,10 @@ export function internalChannel(description) {
   } catch { return undefined; }
 }
 
+// The member agents an internal channel lists, if any.
+export const internalMembers = description =>
+  internalChannel(description) ? fieldSpan(description, 'internal_channel')[2].agents ?? [] : [];
+
 // Matches internal_label in fulcra_mcp/channel_metadata.py.
 export const internalLabel = name =>
   name.startsWith('workspace:') ? `${name.slice('workspace:'.length)} workspace` : name;

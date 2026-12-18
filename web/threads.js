@@ -141,9 +141,11 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
             const textCol = doc.createElement('div'); textCol.className = 'thread-text';
             const name = doc.createElement('span'); name.className = 'thread-name';
             const id = doc.createElement('p'); id.className = 'thread-id'; id.hidden = true;
+            // An internal channel's member agents, between the name and the latest message.
+            const members = doc.createElement('p'); members.className = 'thread-members'; members.hidden = true;
             const preview = doc.createElement('p'); preview.className = 'thread-preview'; preview.hidden = true;
             const assessment = doc.createElement('p'); assessment.hidden = true;
-            textCol.append(name, id, preview, assessment);
+            textCol.append(name, id, members, preview, assessment);
             const relationship = doc.createElement('span'); relationship.className = 'relationship-state'; relationship.textContent = 'Connected';
             name.after(relationship);
             const time = doc.createElement('span'); time.className = 'thread-time';
@@ -151,13 +153,15 @@ export function setupThreads(app, doc, entrypoint = { presentation: 'global' }) 
             const timeSpin = doc.createElement('span'); timeSpin.className = 'refresh-spinner'; timeSpin.setAttribute('aria-hidden', 'true');
             time.append(timeSpin);
             button.append(dot, textCol, time);
-            entry = { row, button, name, id, assessment, preview, dot, time, thread };
+            entry = { row, button, name, id, members, assessment, preview, dot, time, thread };
             button.addEventListener('click', () => choose(entry));
             row.append(button); listFor(thread).append(row); rows.set(thread.peer, entry);
           }
           entry.thread = thread;
           const label = contactName(thread);
           entry.name.textContent = label;
+          entry.members.textContent = thread.members?.length ? `You, ${thread.members.map(m => readable(m, 'Agent')).join(', ')}` : '';
+          entry.members.hidden = !thread.members?.length;
           const idText = thread.participants ? '' : (thread.peer ?? '');
           entry.id.textContent = idText;
           entry.id.hidden = true;
