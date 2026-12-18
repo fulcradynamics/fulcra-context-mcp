@@ -191,7 +191,8 @@ export async function discoverThreads(app) {
         && s.matchedPeers?.some(p => p.fulcra_userid === source.fulcra_userid && p.data_type === source.id)).map(s => s.id);
       if (matchedOutboxes.length) Object.assign(source, { matchedOutboxes, association: 'matched' });
     }
-    const identifier = thread.internal ? thread.identifier
+    // An internal channel's contact label, if any, renames it; the field still marks it internal.
+    const identifier = thread.internal ? threadIdentifier(thread.sources) ?? thread.identifier
       : threadIdentifier(thread.participants ? thread.sources.filter(s => s.direction === 'Outgoing') : thread.sources);
     thread.assessment = aggregateStatus(thread.sources);
     if (identifier) thread.identifier = identifier;

@@ -51,8 +51,8 @@ def internal_channel(description):
 
 
 def internal_label(name):
-    """Display name of an internal channel; matches web/channel-metadata.js."""
-    return name.removeprefix('workspace:') + ' workspace' if name.startswith('workspace:') else name
+    """Default display name of an internal channel without a contact label; matches web/channel-metadata.js."""
+    return 'Workspace: ' + name.removeprefix('workspace:') if name.startswith('workspace:') else 'My agents: ' + name
 
 
 def is_template(description):

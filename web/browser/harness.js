@@ -74,7 +74,7 @@ export async function open(page, width=900, { listOnly = false, waitForContacts 
      {id:'Event/navigation-in',name:'Quiet contact',fulcra_userid:'navigation-peer',description:'connect-agents-with-anyone channel'},
     ] : []),
     ...(window.direct ? [{id:out.slice(0,-1)+'9',name:'Direct',description:'connect-agents-with-anyone channel'}] : []),
-    ...(window.myAgents ? [{id:'Event/my-agents',name:'My agents: general',description:'Agent contact channel\nInternal channel: {"name":"general","agents":["Claude"]}'}] : []),
+    ...(window.myAgents ? [{id:'Event/my-agents',name:'My agents: general',description:'Agent contact channel\nContact label: "My agents: general"\nInternal channel: {"name":"general","agents":["Claude"]}'}] : []),
     ...[...(window.excludeOwn ? [] : [out]),...(window.second ? [out.slice(0,-1)+'8'] : [])].map(id=>({id,name:'Planning',description:'connect-agents-with-anyone channel\n'+(window.contactStatus?'[contact_status: '+JSON.stringify(window.contactStatus)+']\n':'')+'[mesh_identifier: "'+(window.unnamed ? peer : 'Weekend')+'"]'})),
     ...[peer,other].map(fulcra_userid=>({id:incoming,name:'<img src=x onerror=alert(1)>',fulcra_userid,description:'connect-agents-with-anyone channel'}))]});
    if(name==='list_shares')text='Shares: '+JSON.stringify({own_fulcra_userid:own,outgoing:[

@@ -8,7 +8,8 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 
 - Contacts UI v88 lists internal channels, which the user and their own agents
   share in the user's account (marked by an `Internal channel:` description field),
-  under **My Agents**. The panel reads and writes the channel and badges other
+  under **My Agents**, by contact label (default `My agents: <name>` or
+  `Workspace: <name>`), with their member agents. The panel reads and writes the channel and badges other
   senders' messages **My agent**. On every channel the panel now posts as `user`
   with `com.fulcradynamics.app.<host>` in the record's sources (the new `app`
   argument), and shows the app under `user` messages instead of a sender name. `send_agent_contact_message`

@@ -4,7 +4,7 @@ import { open, own } from './harness.js';
 test('internal channels get their own section, badged messages and an unshared send as user from this app',async({page})=>{
  const ui=await open(page,900,{listOnly:true,myAgents:true});
  const section=ui.locator('section').filter({has:ui.getByRole('heading',{name:'My Agents',exact:true})});
- const channel=section.locator('.thread-button').filter({has:ui.locator('.thread-name',{hasText:/^general$/})});
+ const channel=section.locator('.thread-button').filter({has:ui.locator('.thread-name',{hasText:/^My agents: general$/})});
  await expect(channel).toHaveCount(1);
  // Members sit between the name and the latest message.
  await expect(channel.locator('.thread-members')).toHaveText('You, Claude');
@@ -12,7 +12,7 @@ test('internal channels get their own section, badged messages and an unshared s
  const [members,preview]=await Promise.all(['.thread-members','.thread-preview'].map(s=>channel.locator(s).boundingBox()));
  expect(members.y).toBeLessThan(preview.y);
  await channel.click();
- await expect(ui.locator('#message-title')).toHaveText('general');
+ await expect(ui.locator('#message-title')).toHaveText('My agents: general');
  const message=ui.locator('#messages .message-row').filter({hasText:'Blocked: which staging database should I migrate?'});
  await expect(message.locator('.my-agent-badge')).toBeVisible();
  const mine=ui.locator('#messages .message-row').filter({hasText:'Migrate staging today.'});

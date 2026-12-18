@@ -122,7 +122,7 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
         # Match web/contact-identifier.js: own/outgoing first, then exact type ID.
         identifier = min(peers[peer], key=lambda candidate: candidate[:2])[2] if peers[peer] else None
         if peer.startswith('internal:'):
-            threads[peer] = 'My Agents: ' + internal_label(peer.removeprefix('internal:'))
+            threads[peer] = identifier or internal_label(peer.removeprefix('internal:'))
         elif peer.startswith('connection:'):
             people = json.loads(peer.removeprefix('connection:'))
             labels = []

@@ -28,9 +28,10 @@ export function internalChannel(description) {
 export const internalMembers = description =>
   internalChannel(description) ? fieldSpan(description, 'internal_channel')[2].agents ?? [] : [];
 
-// Matches internal_label in fulcra_mcp/channel_metadata.py.
+// An internal channel's default name without a contact label; matches internal_label in
+// fulcra_mcp/channel_metadata.py.
 export const internalLabel = name =>
-  name.startsWith('workspace:') ? `${name.slice('workspace:'.length)} workspace` : name;
+  name.startsWith('workspace:') ? `Workspace: ${name.slice('workspace:'.length)}` : `My agents: ${name}`;
 
 export const isInvitationTemplate = entry => entry.name === 'connect-our-agents-standing-invitation'
   || channelMetadata(entry.description).invitation?.prefix === 'open_invitation';
