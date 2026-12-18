@@ -1,6 +1,9 @@
 import { discoverThreads } from './connections-discovery.js';
 import { parseRecords } from './records.js';
 
+// On an internal channel, the user's own posts are outgoing and their agents' are incoming.
+const recordDirection = (source, record, direction) => source.internal ? (record.sender === 'user' ? 'Outgoing' : 'Incoming') : direction;
+
 const timestamp = record => {
   const raw = record.recorded_at ?? record.start_time;
   const time = typeof raw === 'string' ? Date.parse(raw) : NaN;
@@ -20,7 +23,7 @@ export function createLatestReader(app, now = Date.now()) {
   const start = now - 30 * 86400000;
   async function read(source, range) {
     const args = { data_type: source.id, ...range };
-    if (source.direction === 'Incoming') args.fulcra_userid = source.fulcra_userid;
+    if (source.direction === 'Incoming' && !source.own) args.fulcra_userid = source.fulcra_userid;
     const { records, truncated } = parseRecords(await app.callServerTool({ name: 'get_records', arguments: args }, { timeout: 30000 }), source.id);
     if (truncated) throw new Error('Preview incomplete.');
     return records;
@@ -43,7 +46,7 @@ export function createLatestReader(app, now = Date.now()) {
       if (ackEnded) records = [...records, ...await shared(history, key, () => read(channel, {
         start_time: new Date(start).toISOString(), end_time: new Date(now).toISOString(),
       }))];
-      return { ackEnded, messages: records.map(record => ({ record, source, direction })) };
+      return { ackEnded, messages: records.map(record => ({ record, source, direction: recordDirection(source, record, direction) })) };
     }));
     const failed = results.find(r => r.status === 'rejected');
     if (failed) throw failed.reason;
@@ -71,10 +74,10 @@ export async function readConversation(app, selected, range, isCurrent = () => t
     const label = `${direction} (${source.fulcra_userid} / ${source.id})`;
     try {
       const args = { data_type: source.id, ...range };
-      if (direction === 'Incoming') args.fulcra_userid = source.fulcra_userid;
+      if (direction === 'Incoming' && !source.own) args.fulcra_userid = source.fulcra_userid;
       const result = await app.callServerTool({ name: 'get_records', arguments: args }, { timeout: 30000 });
       const { records, truncated } = parseRecords(result, source.id);
-      return { messages: records.map(record => ({ record, source, direction, ...(now ? { last_success_at: now } : {}) })), warning: truncated
+      return { messages: records.map(record => ({ record, source, direction: recordDirection(source, record, direction), ...(now ? { last_success_at: now } : {}) })), warning: truncated
         ? `Partial result — ${label} truncated. Narrow the date range to see the rest.` : undefined };
     } catch {
       const retained = (previous?.messages ?? []).filter(m => m.source.id === source.id && m.source.fulcra_userid === source.fulcra_userid)

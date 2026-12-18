@@ -352,3 +352,14 @@ async def test_native_picker_metadata(fake_fulcra):
         assert tool.input_schema["required"] == ["query"]
         assert tool.input_schema["properties"]["query"]["type"] == "string"
         assert await search(client) == [LIST_ITEM]
+
+
+def test_internal_channels_are_named_by_their_contact_label_or_default_name():
+    own = FAKE_USER_ID
+    schema = json.loads((Path(__file__).parent / 'fixtures/connection-schema.json').read_text())
+    entry = lambda id, desc: dict(id=id, name='x', description='Agent contact channel\n' + desc, **schema)
+    catalog = {'data types usable with: get_records': [
+        entry('Event/g', 'Contact label: "Team room"\nInternal channel: {"name":"general"}'),
+        entry('Event/w', 'Internal channel: {"name":"workspace:research"}')]}
+    labels = mentions._thread_labels(catalog, {'own_fulcra_userid': own, 'outgoing': [], 'incoming': []})
+    assert labels == {'internal:general': 'Team room', 'internal:workspace:research': 'Workspace: research'}

@@ -1,6 +1,7 @@
 import { createThreadComposer } from './thread-composer.js';
 import { contactName, readable, contactIdentity } from './contact-identity.js';
 import { hostAgent, messageAddressing, viewingAgent } from './addressing.js';
+import { originLabel } from './host-label.js';
 import { incomingSelector, selectedSources, availableSources, sourceKey } from './incoming-sources.js';
 import { renderStatus as renderAssessment } from './contact-status.js';
 import { readConversation } from './conversation.js';
@@ -206,11 +207,14 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
       item.classList.toggle('incoming', incoming);
       item.classList.toggle('outgoing', !incoming);
 
-      // Under the date: the sending agent name, when it differs from the contact.
-      const showSender = incoming && typeof record.sender === 'string' && record.sender.trim()
-        && record.sender !== (selected?.identifier || selected?.peer);
-      sender.textContent = showSender ? readable(record.sender, 'Contact') : '';
-      sender.hidden = !showSender;
+      // Under the date: the app a person posted from directly, or the sending agent's name when it
+      // differs from the contact.
+      const origin = record.sender === 'user' ? originLabel(record) : undefined;
+      const senderText = origin ? `${incoming ? '' : 'You '}via ${readable(origin, 'an app')}`
+        : incoming && typeof record.sender === 'string' && record.sender.trim() && record.sender !== 'user'
+          && record.sender !== (selected?.identifier || selected?.peer) ? readable(record.sender, 'Contact') : '';
+      sender.textContent = senderText;
+      sender.hidden = !senderText;
       const addressing = messageAddressing(record, activeViewer);
       item.classList.toggle('addressed-to-viewer', addressing === 'addressed');
       item.classList.toggle('addressed-to-others', addressing === 'other');
@@ -225,6 +229,10 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
       if (!provenance) { provenance = doc.createElement('span'); provenance.className = 'message-source'; meta.append(provenance); }
       provenance.hidden = !selected?.participants;
       provenance.textContent = selected?.participants ? `${readable(selected.participants.find(p => p.id === source.fulcra_userid)?.name, 'Contact')} — ${source.association === 'matched' ? 'saved match' : 'association unverified'}` : '';
+      // Messages from the user's own agents carry a badge.
+      let mine = item.querySelector('.my-agent-badge');
+      if (!mine) { mine = doc.createElement('span'); mine.className = 'my-agent-badge'; mine.textContent = 'My agent'; meta.append(mine); }
+      mine.hidden = !(incoming && selected?.internal);
       // Optimistic send state for outgoing posts.
       let badge = item.querySelector('.send-badge');
       if (state && !badge) { badge = doc.createElement('span'); badge.className = 'send-badge'; meta.append(badge); }
@@ -277,7 +285,7 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
     rosterWarning.textContent = thread.warnings.filter(w => /audiences|co-recipients/.test(w)).join(' ');
     rosterWarning.hidden = !rosterWarning.textContent;
     converted.hidden = !thread.convertedFrom?.length;
-    endButton.hidden = Boolean(thread.participants) || !availableSources(thread).some(s => s.direction === 'Outgoing');
+    endButton.hidden = Boolean(thread.participants || thread.internal) || !availableSources(thread).some(s => s.direction === 'Outgoing');
     refreshLegacyHandoff();
   };
   // The thread's current topic (latest meaningful one), shown under the name.
@@ -291,7 +299,8 @@ export function setupMessages(app, doc, requestRefresh, presentation = 'global',
     ready = canSend;
     const draft = drafts.get(selected.peer);
     const assumed = hostAgent(app, inviter);
-    activeViewer = viewingAgent(result.messages, draft.viewingAgent, assumed);
+    // The user posts to internal channels as `user`, which their agents reserve for them.
+    activeViewer = selected.internal ? 'user' : viewingAgent(result.messages, draft.viewingAgent, assumed);
     readingSummary.textContent = `Message addressing — viewing as ${activeViewer}${!draft.viewingAgent && activeViewer === assumed ? ' (assumption; change here)' : ''}`;
     if (viewer.value !== activeViewer && doc.activeElement !== viewer) viewer.value = activeViewer;
     // The per-message "sent" badge reflects confirmation; no separate status line.

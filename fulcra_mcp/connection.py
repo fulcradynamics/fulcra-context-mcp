@@ -13,6 +13,8 @@ from fulcra_api import connections, records
 
 UUID_PATTERN = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 RETRY_DELAY = 1
+# The app a user posts from directly, as `com.fulcradynamics.app.<app>` in the record's sources.
+APP_SOURCE = 'com.fulcradynamics.app.'
 
 
 def _uuid(value):
@@ -39,6 +41,13 @@ def _authorize(api, own, peer, outbox, expected_peer_userids=None):
     if not entry.get('recordable'):
         raise ValueError('Channel is not recordable.')
     shares = api.get_datashares()
+    if peer == own:
+        # The user and their own agents write to unshared internal channels without a share.
+        from .channel_metadata import internal_channel
+        if (expected_peer_userids is None and internal_channel(entry.get('description'))
+                and not any(outbox in (s.get('fulcra_data_types') or []) for s in shares)):
+            return entry
+        raise ValueError("Only an unshared internal channel takes messages without a share.")
     expected = expected_peer_userids if expected_peer_userids is not None else [peer]
     if (not isinstance(expected, list) or not expected or len(expected) > 32
             or any(not _uuid(p) or p == own for p in expected)
@@ -106,7 +115,7 @@ def _clear_status(api, entry):
 
 def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
          kind='message', in_reply_to=None, pri='P2', slug=None, artifacts=None,
-         expected_peer_userids=None, max_attempts=2):
+         expected_peer_userids=None, app=None, max_attempts=2):
     result = dict(mid=mid, outbox=outbox, peer_userid=peer_userid, peer_acknowledged=False)
 
     def posted(entry, row):
@@ -121,20 +130,23 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
             raise ValueError('Use exact UUIDs and an exact Event/<uuid> channel; no normalization is performed.')
         if recipients == []:
             raise ValueError('Omit recipients for everyone; an explicit list cannot be empty.')
+        if app is not None and not re.fullmatch('[a-z0-9]+(-[a-z0-9]+)*', app):
+            raise ValueError('app must be a lowercase name such as chatgpt.')
         record = connections.build_message(sender=sender, body=body, record_id=mid, kind=kind,
-                                           in_reply_to=in_reply_to, recipients=recipients, priority=pri, topic=slug)
+                                           in_reply_to=in_reply_to, recipients=recipients, priority=pri, topic=slug,
+                                           sources=[APP_SOURCE + app] if app else None)
         if in_reply_to is not None:
             # The SDK canonicalizes UUIDs; references retain their exact spelling.
             record['in_reply_to'] = in_reply_to
         own = api.get_fulcra_userid()
-        if not _uuid(own) or own == peer_userid:
-            raise ValueError('Could not establish distinct authenticated sender and peer.')
+        if not _uuid(own):
+            raise ValueError('Could not establish the authenticated sender.')
         entry = _authorize(api, own, peer_userid, outbox, expected_peer_userids)
         if slug is None:
             record['topic'] = 'chat'
         if artifacts is not None:
             record['artifacts'] = artifacts
-        jsonschema.validate({k: v for k, v in record.items() if k != 'id'},
+        jsonschema.validate({k: v for k, v in record.items() if k not in ('id', 'sources')},
                             {'type': 'object', **connections.CHANNEL_FIELDS, 'additionalProperties': False},
                             format_checker=jsonschema.FormatChecker())
         existing = _readback(api, entry, record)

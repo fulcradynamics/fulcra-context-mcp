@@ -5,7 +5,7 @@ import { icon, Send } from './icons.js';
 import { sessionHandoff } from './setup-session.js';
 import { showToast, continueMessage, spinButton } from './toast.js';
 import { contactName, readable } from './contact-identity.js';
-import { hostLabel } from './host-label.js';
+import { appSlug, hostLabel } from './host-label.js';
 const options = { timeout: 15000 };
 
 // Both presentations use the same direct send and separate host-chat handoff.
@@ -66,11 +66,13 @@ export function setupThreadActions(app, lifecycle, context, container, isCurrent
   draft.posts ??= []; draft.acks ??= new Map();
   // Peer-owned attempts survive remounts. Never allocate a second ID for a target,
   // including after a lost response or rejection; polling only reconciles reads.
-  const ackAddress = () => ({ audience: view().thread?.expectedPeerUserids, outboxId: source?.id, sender: view().viewingAgent });
-  async function ack(targets, { audience, outboxId, sender } = ackAddress()) {
-    if (!outboxId || !sender?.trim()) return false;
+  // The panel is the user posting directly: always as `user`, with the app in the record's sources.
+  const posting = () => ({ sender: 'user', ...(appSlug(app) ? { app: appSlug(app) } : {}) });
+  const ackAddress = () => ({ audience: view().thread?.expectedPeerUserids, outboxId: source?.id });
+  async function ack(targets, { audience, outboxId } = ackAddress()) {
+    if (!outboxId) return false;
     const attempts = targets.filter(m => !draft.acks.has(m.record.id)).map(m => {
-      const attempt = { state: 'sending', args: { peer_userid: m.source.fulcra_userid, outbox: outboxId, sender, body: 'ack',
+      const attempt = { state: 'sending', args: { peer_userid: m.source.fulcra_userid, outbox: outboxId, ...posting(), body: 'ack',
         mid: messageId(), kind: 'ack', in_reply_to: m.record.id, ...(audience ? { expected_peer_userids: audience } : {}) } };
       draft.acks.set(m.record.id, attempt);
       return attempt;
@@ -136,7 +138,7 @@ export function setupThreadActions(app, lifecycle, context, container, isCurrent
     outboxId.hidden = !source?.name;
     if (input.value !== draft.value) input.value = draft.value;
     autosize();
-    send.disabled = lifecycle.pending || !isCurrent() || !current.ready || !source || !current.viewingAgent?.trim() || !input.value.trim()
+    send.disabled = lifecycle.pending || !isCurrent() || !current.ready || !source || !input.value.trim()
       || draft.posts.some(p => p.state === 'sending' || p.state === 'uncertain');
     handoff.disabled = sending || !supported || lifecycle.pending || draft.handoffUncertain || !isCurrent() || !context();
   };
@@ -151,8 +153,9 @@ export function setupThreadActions(app, lifecycle, context, container, isCurrent
     const acknowledgementAddress = ackAddress();
     const allowed = selectedSources(view().thread, draft.excludedSources, source.id).sources.map(sourceKey);
     const unread = unreadMessages((view().result?.messages ?? []).filter(m => allowed.includes(sourceKey(m.source))), draft.acks), target = unread.at(-1);
-    const peer = target?.source.fulcra_userid ?? audience?.[0] ?? peerId(), mid = messageId(), startedAt = Date.now();
-    const envelope = { id: mid, sender: view().viewingAgent, kind: target ? 'reply' : 'message', priority: 'P2',
+    const peer = target?.source.fulcra_userid ?? audience?.[0] ?? (view().thread?.internal ? source.fulcra_userid : peerId()),
+      mid = messageId(), startedAt = Date.now();
+    const envelope = { id: mid, sender: 'user', kind: target ? 'reply' : 'message', priority: 'P2',
       topic: target?.record.topic ?? 'chat', body: input.value, ...(target ? { in_reply_to: target.record.id } : {}) };
     // Progress and success show as the message's own badge (sending… → sent).
     const posted = () => { ack(unread.slice(0, -1), acknowledgementAddress); };
@@ -163,7 +166,7 @@ export function setupThreadActions(app, lifecycle, context, container, isCurrent
     draft.posts.push(post); lifecycle.pending = true; changed(); update();
     try {
       const { response, result } = await postRecord(app, { peer_userid: peer, outbox: post.source.id,
-        sender: envelope.sender, body: envelope.body, mid, ...(target ? { kind: 'reply', in_reply_to: target.record.id } : {}),
+        ...posting(), body: envelope.body, mid, ...(target ? { kind: 'reply', in_reply_to: target.record.id } : {}),
         ...(audience ? { expected_peer_userids: audience } : {}) });
       if (post.state === 'posted' || (!response.isError && result.status === 'posted' && result.mid === mid
           && result.outbox === post.source.id && result.peer_userid === peer

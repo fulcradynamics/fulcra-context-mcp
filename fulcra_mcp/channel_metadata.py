@@ -32,6 +32,29 @@ def parse_metadata(description):
     return marker[2] if marker else {}
 
 
+def internal_channel(description):
+    """The name of an unshared channel for the user and their own agents, or None.
+
+    Its optional `agents` lists the member agents' sender names."""
+    try:
+        span = field_span(description, 'internal_channel')
+    except ValueError:
+        return None
+    value = span[2] if span else None
+    agents = value.get('agents', []) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or not set(value) <= {'name', 'agents'} or not isinstance(value.get('name'), str)
+            or not value['name'].strip() or len(value['name']) > 80
+            or not isinstance(agents, list) or len(agents) > 32 or len(set(agents)) != len(agents)
+            or not all(isinstance(a, str) and 0 < len(a) <= 128 for a in agents)):
+        return None
+    return value['name']
+
+
+def internal_label(name):
+    """Default display name of an internal channel without a contact label; matches web/channel-metadata.js."""
+    return 'Workspace: ' + name.removeprefix('workspace:') if name.startswith('workspace:') else 'My agents: ' + name
+
+
 def is_template(description):
     try:
         return parse_metadata(description).get('invitation', {}).get('prefix') == 'open_invitation'

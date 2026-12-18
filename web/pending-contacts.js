@@ -6,8 +6,9 @@ export function pendingContacts(discovery) {
   for (const thread of discovery.threads) {
     const sources = thread.sources;
     const peers = thread.expectedPeerUserids ?? [thread.peer];
-    const twoWay = sources.some(s => s.direction === 'Outgoing')
-      && peers.every(peer => sources.some(s => s.direction === 'Incoming' && s.fulcra_userid === peer));
+    // An internal channel is both sides of its conversation.
+    const twoWay = thread.internal || (sources.some(s => s.direction === 'Outgoing')
+      && peers.every(peer => sources.some(s => s.direction === 'Incoming' && s.fulcra_userid === peer)));
     if (twoWay) threads.push({ ...thread, sources });
     else for (const source of sources) add(source, thread);
   }
