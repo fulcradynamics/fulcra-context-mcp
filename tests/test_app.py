@@ -79,7 +79,7 @@ async def test_thread_entrypoint():
         for args in [{}, {"peer_fulcra_userid": "exact-peer"}, {"peer_fulcra_userid": " unknown "}]:
             result = await client.call_tool("open_agent_contacts", args)
             assert result.data == {"presentation": "thread", "peer_fulcra_userid": args.get("peer_fulcra_userid")}
-        for thread_id in ["internal:default", 'connection:["a","b","c"]']:
+        for thread_id in ["internal:general", 'connection:["a","b","c"]']:
             result = await client.call_tool("open_agent_contacts", {"thread_id": thread_id})
             assert result.data == {"presentation": "thread", "thread_id": thread_id}
         import pytest

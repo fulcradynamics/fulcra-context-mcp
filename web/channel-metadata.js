@@ -11,19 +11,22 @@ export function channelMetadata(description) {
   } catch { return {}; }
 }
 
-// The name of an unshared channel for the user and their own agents.
+// The name of an unshared channel for the user and their own agents; `agents` optionally lists members.
 export function internalChannel(description) {
   try {
     const value = fieldSpan(description, 'internal_channel')?.[2];
-    if (!value || typeof value !== 'object' || Object.keys(value).join() !== 'name'
-      || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80) return undefined;
+    const agents = value?.agents ?? [];
+    if (!value || typeof value !== 'object' || !Object.keys(value).every(k => k === 'name' || k === 'agents')
+      || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80
+      || !Array.isArray(agents) || agents.length > 32 || new Set(agents).size !== agents.length
+      || !agents.every(a => typeof a === 'string' && a.length > 0 && a.length <= 128)) return undefined;
     return value.name;
   } catch { return undefined; }
 }
 
 // Matches internal_label in fulcra_mcp/channel_metadata.py.
-export const internalLabel = name => name === 'default' ? 'All my agents'
-  : name.startsWith('workspace:') ? `${name.slice('workspace:'.length)} workspace` : name;
+export const internalLabel = name =>
+  name.startsWith('workspace:') ? `${name.slice('workspace:'.length)} workspace` : name;
 
 export const isInvitationTemplate = entry => entry.name === 'connect-our-agents-standing-invitation'
   || channelMetadata(entry.description).invitation?.prefix === 'open_invitation';

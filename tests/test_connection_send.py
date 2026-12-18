@@ -1,3 +1,4 @@
+import json
 from copy import deepcopy
 from datetime import datetime, timezone
 from urllib.error import HTTPError
@@ -231,9 +232,9 @@ def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, m
     assert api.description == 'connect-agents-with-anyone channel\n\n[mesh_identifier: "Alex"]'
 
 
-@pytest.mark.parametrize('field,shared,status', [('Internal channel: {"name":"default"}', False, 'posted'),
+@pytest.mark.parametrize('field,shared,status', [('Internal channel: {"name":"general","agents":["Claude"]}', False, 'posted'),
                                                  ('Contact label: "Claude"', False, 'rejected'),
-                                                 ('Internal channel: {"name":"default"}', True, 'rejected')])
+                                                 ('Internal channel: {"name":"general","agents":["Claude"]}', True, 'rejected')])
 def test_internal_channel_takes_messages_without_a_share(api, field, shared, status):
     resolve = api.resolve_data_type
     api.resolve_data_type = lambda *a, **kw: [dict(e, description=f'Agent contact channel\n{field}')
@@ -250,3 +251,11 @@ def test_a_direct_post_names_its_app_in_the_sources(api):
     api.writes.clear()
     assert send(api, sender='user', app='Chat GPT')['status'] == 'rejected'
     assert not api.writes
+
+
+def test_internal_channel_members_are_validated():
+    from fulcra_mcp.channel_metadata import internal_channel
+    field = lambda value: 'Agent contact channel\nInternal channel: ' + json.dumps(value)
+    assert internal_channel(field({'name': 'general', 'agents': ['Claude']})) == 'general'
+    assert internal_channel(field({'name': 'general', 'agents': ['Claude', 'Claude']})) is None
+    assert internal_channel(field({'name': 'general', 'other': 1})) is None

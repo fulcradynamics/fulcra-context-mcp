@@ -4,10 +4,10 @@ import { open, own } from './harness.js';
 test('internal channels get their own section, badged messages and an unshared send as user from this app',async({page})=>{
  const ui=await open(page,900,{listOnly:true,myAgents:true});
  const section=ui.locator('section').filter({has:ui.getByRole('heading',{name:'My Agents',exact:true})});
- const channel=section.locator('.thread-button').filter({has:ui.locator('.thread-name',{hasText:/^All my agents$/})});
+ const channel=section.locator('.thread-button').filter({has:ui.locator('.thread-name',{hasText:/^general$/})});
  await expect(channel).toHaveCount(1);
  await channel.click();
- await expect(ui.locator('#message-title')).toHaveText('All my agents');
+ await expect(ui.locator('#message-title')).toHaveText('general');
  const message=ui.locator('#messages .message-row').filter({hasText:'Blocked: which staging database should I migrate?'});
  await expect(message.locator('.my-agent-badge')).toBeVisible();
  const mine=ui.locator('#messages .message-row').filter({hasText:'Migrate staging today.'});

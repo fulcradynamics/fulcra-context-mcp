@@ -33,22 +33,25 @@ def parse_metadata(description):
 
 
 def internal_channel(description):
-    """The name of an unshared channel for the user and their own agents, or None."""
+    """The name of an unshared channel for the user and their own agents, or None.
+
+    Its optional `agents` lists the member agents' sender names."""
     try:
         span = field_span(description, 'internal_channel')
     except ValueError:
         return None
     value = span[2] if span else None
-    if (not isinstance(value, dict) or set(value) != {'name'} or not isinstance(value['name'], str)
-            or not value['name'].strip() or len(value['name']) > 80):
+    agents = value.get('agents', []) if isinstance(value, dict) else None
+    if (not isinstance(value, dict) or not set(value) <= {'name', 'agents'} or not isinstance(value.get('name'), str)
+            or not value['name'].strip() or len(value['name']) > 80
+            or not isinstance(agents, list) or len(agents) > 32 or len(set(agents)) != len(agents)
+            or not all(isinstance(a, str) and 0 < len(a) <= 128 for a in agents)):
         return None
     return value['name']
 
 
 def internal_label(name):
     """Display name of an internal channel; matches web/channel-metadata.js."""
-    if name == 'default':
-        return 'All my agents'
     return name.removeprefix('workspace:') + ' workspace' if name.startswith('workspace:') else name
 
 

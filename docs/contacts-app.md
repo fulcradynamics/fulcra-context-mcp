@@ -68,7 +68,7 @@ metadata a prerequisite:
   change clears selection/context and stops sends; drafts never move to a wider
   audience.
 - The user and their own agents share unshared internal channels in the user's
-  account, each marked by `Internal channel: {"name":"<name>"}` (`default`, or e.g.
+  account, each marked by `Internal channel: {"name":"<name>","agents":[...]}` (`general`, or e.g.
   `workspace:<name>`). Each is one contact (`internal:<name>`) under **My Agents**.
   The panel reads and writes the same channel; other senders' messages are badged
   **My agent**. The server accepts the user's own ID as the peer only for an unshared

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { discoverThreads } from './connections-discovery.js';
 import { pendingContacts } from './pending-contacts.js';
 import { createLatestReader } from './conversation.js';
+import { internalChannel } from './channel-metadata.js';
 import schema from '../tests/fixtures/connection-schema.json' with { type: 'json' };
 
 const own = '00000000-0000-4000-8000-000000000001';
@@ -20,11 +21,11 @@ function app(catalog, calls = [], records = []) {
 }
 
 test('each internal channel is a connected contact, read and written in this account', async () => {
-  const [main, workspace] = [channel(1, 'default'), channel(2, 'workspace:research')];
+  const [main, workspace] = [channel(1, 'general'), channel(2, 'workspace:research')];
   const discovery = pendingContacts(await discoverThreads(app([main, workspace])));
   assert.deepEqual(discovery.pending, []);
   assert.deepEqual(discovery.threads.map(t => [t.peer, t.identifier, t.sources.map(s => s.id)]),
-    [['internal:default', 'All my agents', [main.id]], ['internal:workspace:research', 'research workspace', [workspace.id]]]);
+    [['internal:general', 'general', [main.id]], ['internal:workspace:research', 'research workspace', [workspace.id]]]);
   assert.deepEqual(discovery.threads[0].warnings, []);
 });
 
@@ -32,8 +33,16 @@ test('the user\'s posts are outgoing and their agents\' are incoming, read witho
   const calls = [];
   const records = [{ id: 'a', start_time: '2026-10-13T11:00:00Z', sender: 'Claude', kind: 'message', body: 'Blocked.' },
     { id: 'b', start_time: '2026-10-13T11:30:00Z', sender: 'user', kind: 'reply', body: 'Use March.', in_reply_to: 'a' }];
-  const { threads: [thread] } = await discoverThreads(app([channel(1, 'default')], calls));
+  const { threads: [thread] } = await discoverThreads(app([channel(1, 'general')], calls));
   const messages = await createLatestReader(app([], calls, records), Date.parse('2026-10-13T12:00:00Z'))(thread.sources);
   assert.deepEqual(messages.map(m => [m.record.id, m.direction]), [['b', 'Outgoing'], ['a', 'Incoming']]);
   assert.ok(calls.filter(c => c.name === 'get_records').every(c => c.args.fulcra_userid === undefined));
+});
+
+test('an internal channel may list its member agents', () => {
+  const field = value => `Agent contact channel\nInternal channel: ${JSON.stringify(value)}`;
+  assert.equal(internalChannel(field({ name: 'general', agents: ['Claude', 'alice-hermes'] })), 'general');
+  assert.equal(internalChannel(field({ name: 'general', agents: ['Claude', 'Claude'] })), undefined);
+  assert.equal(internalChannel(field({ name: 'general', agents: 'Claude' })), undefined);
+  assert.equal(internalChannel(field({ name: 'general', other: 1 })), undefined);
 });
