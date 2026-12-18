@@ -4,6 +4,12 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.22.0 release notes
+
+- Expose `share.received` through MCP Events with no subscription filters and its
+  own payload schema, using the existing callback verification and subscription
+  lifecycle on standard and OpenAI endpoints.
+
 ## 1.21.1 release notes
 
 - Contacts UI v87 groups attached model context under Fulcra instead of ChatGPT's

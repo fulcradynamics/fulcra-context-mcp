@@ -21,10 +21,33 @@ from .tools import _webhook_json
 
 EVENTS_EXTENSION = "io.modelcontextprotocol/events"
 EVENTS_VERSION = "2026-07-28"
-PAYLOAD_SCHEMA = {
-    "type": "object",
-    "properties": {"data_type": {"type": "string"}, "record": {"type": "object"}},
-    "required": ["data_type", "record"],
+PAYLOAD_SCHEMAS = {
+    "record.write": {
+        "type": "object",
+        "properties": {"data_type": {"type": "string"}, "record": {"type": "object"}},
+        "required": ["data_type", "record"],
+    },
+    "share.received": {
+        "type": "object",
+        "properties": {
+            "datashare_id": {"type": "string", "format": "uuid"},
+            "sharing_fulcra_userid": {"type": "string", "format": "uuid"},
+            "sharing_fulcra_user_name": {"type": "string"},
+            "time_start": {"type": ["string", "null"], "format": "date-time"},
+            "time_end": {"type": ["string", "null"], "format": "date-time"},
+            "fulcra_data_types": {"type": "array", "items": {"type": "string"}},
+            "share_all_data": {"type": "boolean"},
+        },
+        "required": [
+            "datashare_id",
+            "sharing_fulcra_userid",
+            "sharing_fulcra_user_name",
+            "time_start",
+            "time_end",
+            "fulcra_data_types",
+            "share_all_data",
+        ],
+    },
 }
 
 
@@ -156,7 +179,12 @@ class WebhookEvents(ServerExtension):
     async def subscribe(self, context, params):
         catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
         event = next(
-            (e for e in catalog if e["event"] == params.name == "record.write"), None
+            (
+                e
+                for e in catalog
+                if e["event"] == params.name and e["event"] in PAYLOAD_SCHEMAS
+            ),
+            None,
         )
         if event is None:
             raise MCPError(
@@ -261,9 +289,9 @@ class WebhookEvents(ServerExtension):
                     "description": entry["description"],
                     "delivery": ["webhook"],
                     "inputSchema": entry["arguments"],
-                    "payloadSchema": PAYLOAD_SCHEMA,
+                    "payloadSchema": PAYLOAD_SCHEMAS[entry["event"]],
                 }
                 for entry in catalog
-                if entry["event"] == "record.write"
+                if entry["event"] in PAYLOAD_SCHEMAS
             ],
         )
