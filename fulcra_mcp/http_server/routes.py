@@ -5,6 +5,8 @@ import json
 import urllib.parse
 from pathlib import Path
 
+import anyio
+import anyio.to_thread
 import structlog
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -121,11 +123,34 @@ def file_download(token: str) -> Response:
     length = upstream.headers.get("Content-Length")
     if length:
         headers["Content-Length"] = length
-    return StreamingResponse(
-        iter(lambda: upstream.read(256 * 1024), b""),
+    return _UpstreamFileResponse(
+        upstream,
         media_type=file_transfer.guess_content_type(name),
         headers=headers,
     )
+
+
+DOWNLOAD_CHUNK_BYTES = 256 * 1024
+
+
+class _UpstreamFileResponse(StreamingResponse):
+    """Streams a Fulcra download, and closes it however the response ends.
+
+    The download holds its connection until it's closed or read to the end.
+    If the browser goes away partway, Starlette neither closes the body
+    iterator nor runs a background task, so the close is done here."""
+
+    def __init__(self, upstream, **kwargs):
+        super().__init__(iter(lambda: upstream.read(DOWNLOAD_CHUNK_BYTES), b""), **kwargs)
+        self.upstream = upstream
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Shielded: on a disconnect this runs while being cancelled.
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self.upstream.close)
 
 
 @router.put("/files/upload/{token}")

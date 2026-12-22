@@ -2069,8 +2069,9 @@ def read_file(
                 f"{path} is a {size}-byte spreadsheet, too large to convert here "
                 f"(the most is {MAX_SPREADSHEET_FILE_BYTES}). {link_hint}"
             )
-        response = fulcra.download_file(file_record["id"], fulcra_userid=fulcra_userid)
-        data = response.read(MAX_SPREADSHEET_FILE_BYTES + 1)
+        # Closing releases the connection: the download is read as it arrives.
+        with fulcra.download_file(file_record["id"], fulcra_userid=fulcra_userid) as response:
+            data = response.read(MAX_SPREADSHEET_FILE_BYTES + 1)
         if len(data) > MAX_SPREADSHEET_FILE_BYTES:
             return (
                 f"{path} is too large to convert here (more than "
@@ -2083,8 +2084,9 @@ def read_file(
 
     # Read only as much as can be returned, plus a little to tell whether
     # there's more and to complete a character cut off at the end.
-    response = fulcra.download_file(file_record["id"], fulcra_userid=fulcra_userid)
-    data = response.read(max_bytes + 4)
+    # Closing drops the rest of the file unread.
+    with fulcra.download_file(file_record["id"], fulcra_userid=fulcra_userid) as response:
+        data = response.read(max_bytes + 4)
     more = len(data) > max_bytes or (size is not None and size > len(data))
     head = data[:max_bytes]
     try:
