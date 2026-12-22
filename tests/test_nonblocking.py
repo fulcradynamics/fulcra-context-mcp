@@ -50,7 +50,7 @@ async def test_all_registered_tools_run_in_worker_threads(server):
     assert offenders == []
 
 
-async def test_async_tools_do_their_blocking_work_off_the_event_loop(fake_fulcra, monkeypatch):
+async def test_async_tools_do_their_blocking_work_off_the_event_loop(fake_fulcra, monkeypatch, tmp_path):
     """upload_file_chunk reads and writes its upload record in a worker thread,
     sends the chunk with the async storage client, and never builds the sync
     Fulcra client on the event loop."""
@@ -59,6 +59,9 @@ async def test_async_tools_do_their_blocking_work_off_the_event_loop(fake_fulcra
     import httpx
 
     from fulcra_mcp import file_transfer as ft
+    from fulcra_mcp.settings import settings
+
+    monkeypatch.setattr(settings, "state_path", tmp_path)
 
     loop_thread = threading.get_ident()
     seen = {}
