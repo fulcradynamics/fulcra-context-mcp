@@ -9,7 +9,7 @@ RUN useradd -m -u 31337 service
 
 RUN apt-get -y update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
-    && apt-get install -y locales \
+    && apt-get install -y --no-install-recommends locales git ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && localedef -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8 \
     && export LANG=en_US.utf8
