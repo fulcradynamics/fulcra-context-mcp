@@ -65,8 +65,8 @@ async def test_bad_priority_refused_by_schema(client, connected):
     assert result.is_error and not connected.writes
 
 async def test_http_denial_is_nonretryable_tool_response(call, connected):
-    from urllib.error import HTTPError
-    connected.failure = HTTPError('synthetic', 403, 'denied', {}, None)
+    from fulcra_api.exceptions import FulcraAPIError
+    connected.failure = FulcraAPIError(403, 'denied')
     result = json.loads(await call('send_agent_message', dict(connection=OUT, sender='a', body='x', record_id=MID)))
     assert result['status'] == 'rejected' and result['retryable'] is False
     assert len(connected.writes) == 1

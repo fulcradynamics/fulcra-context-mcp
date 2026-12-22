@@ -1,6 +1,6 @@
 """Creation timestamps are available through each public catalog endpoint."""
 import json
-import urllib.error
+from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
 from fastmcp import Client
@@ -53,8 +53,8 @@ async def test_missing_creation_timestamp_is_not_invented(fake_fulcra, metadata)
 
 @pytest.mark.parametrize('status', [401, 403, 500])
 async def test_catalog_errors_remain_identical(fake_fulcra, status):
-    fake_fulcra.v1_catalog.side_effect = urllib.error.HTTPError(
-        'https://example.invalid/catalog', status, 'test error', {}, None)
+    fake_fulcra.v1_catalog.side_effect = FulcraAPIError(
+        status, 'test error', url='https://example.invalid/catalog')
     results = []
     for factory in (create_server, create_openai_server, create_claude_server):
         async with Client(factory()) as client:

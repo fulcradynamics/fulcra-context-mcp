@@ -482,9 +482,9 @@ async def test_include_shared_isolates_a_timed_out_peer(call, fake_fulcra):
 
 
 async def test_network_timeout_is_reported_not_raised(call, fake_fulcra):
-    import urllib.error
+    from fulcra_api.exceptions import FulcraTimeoutError
 
-    fake_fulcra.data_updates.side_effect = urllib.error.URLError("timed out")
+    fake_fulcra.data_updates.side_effect = FulcraTimeoutError("timed out")
     text = await call("get_data_updates", {"start_time": START, "end_time": END})
     assert "did not respond" in text and "support@fulcradynamics.com" in text
 

@@ -6,7 +6,6 @@ import functools
 import json
 import re
 import secrets
-import urllib.error
 import urllib.parse
 from enum import Enum
 from pathlib import PurePath
@@ -17,6 +16,7 @@ import structlog
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fulcra_api import connections, data_type_management, records
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 from mcp.server.auth.middleware.auth_context import get_access_token
 from pydantic import AfterValidator, Field
 
@@ -49,47 +49,43 @@ AwareDatetime = Annotated[datetime, AfterValidator(_require_time_zone)]
 
 def _friendly_http_errors(func):
     """Convert raw Fulcra API HTTP errors into actionable tool responses;
-    an unhandled HTTPError would otherwise surface as an opaque tool failure
-    like "HTTP Error 422: Unprocessable Entity"."""
+    an unhandled FulcraAPIError would otherwise surface as an opaque tool
+    failure like "HTTP 422: Unprocessable Entity"."""
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         try:
             return func(*args, **kwargs)
-        except urllib.error.HTTPError as e:
-            try:
-                detail = e.read().decode("utf-8", errors="replace")[:300].strip()
-            except Exception:
-                detail = ""
-            detail = detail or getattr(e, "reason", None) or "no details provided"
-            if e.code in (401, 403):
+        except FulcraAPIError as e:
+            detail = e.text[:300].strip() or e.reason or "no details provided"
+            if e.status_code in (401, 403):
                 # Auth rejected by the Fulcra API despite a valid MCP token:
                 # the stored Fulcra credentials are bad. Log it so the rate is
                 # visible (Cloud Run request logs only see the MCP-side 200).
                 token = get_access_token()
                 logger.warning(
                     "fulcra_api_auth_rejected",
-                    status=e.code,
+                    status=e.status_code,
                     tool=func.__name__,
                     client_id=token.client_id if token else None,
                 )
                 return (
-                    f"The Fulcra API rejected this request (HTTP {e.code}): {detail}. "
+                    f"The Fulcra API rejected this request (HTTP {e.status_code}): {detail}. "
                     "The session may have expired; re-authenticate with Fulcra and try again."
                 )
-            if e.code in (400, 404, 409, 422):
+            if e.status_code in (400, 404, 409, 422):
                 return (
-                    f"The Fulcra API could not process this request (HTTP {e.code}): {detail}. "
+                    f"The Fulcra API could not process this request (HTTP {e.status_code}): {detail}. "
                     "Check the parameter values (data type IDs come from get_data_catalog; "
                     "times must be ISO 8601 with a UTC offset) and try again."
                 )
             return (
-                f"The Fulcra API returned an unexpected error (HTTP {e.code}): {detail}. "
+                f"The Fulcra API returned an unexpected error (HTTP {e.status_code}): {detail}. "
                 "Try again shortly; if the error persists, report it to support@fulcradynamics.com."
             )
-        except (TimeoutError, urllib.error.URLError) as e:
-            # HTTPError is a URLError subclass but is handled above; this is
-            # a connection failure or the process-wide socket timeout.
+        except FulcraRequestError as e:
+            # No response at all: a connection failure or a timeout
+            # (FulcraTimeoutError is a FulcraRequestError).
             return (
                 f"The Fulcra API did not respond in time ({e}). Try again shortly; "
                 "if the error persists, report it to support@fulcradynamics.com."
@@ -176,20 +172,17 @@ CREATE_OPTION_BASES = {
 }
 
 
-def _http_error_detail(e: urllib.error.HTTPError) -> str:
+def _http_error_detail(e: FulcraAPIError) -> str:
     """The server's reason for an HTTP error: a JSON body's "detail" when there
     is one, else the start of the raw body."""
-    try:
-        body = e.read().decode("utf-8", errors="replace")
-    except Exception:
-        body = ""
+    body = e.text
     try:
         detail = json.loads(body).get("detail")
     except (json.JSONDecodeError, AttributeError):
         detail = None
     if detail:
         return detail if isinstance(detail, str) else json.dumps(detail)[:300]
-    return body[:300].strip() or str(getattr(e, "reason", "")) or "no details provided"
+    return body[:300].strip() or e.reason or "no details provided"
 
 
 def _slim_v1_spec(spec: dict) -> dict:
@@ -297,8 +290,8 @@ def create_data_type(
             )
         except ValueError as e:
             return str(e)
-        except urllib.error.HTTPError as e:
-            return f"Could not create data type (HTTP {e.code}): {_http_error_detail(e)}"
+        except FulcraAPIError as e:
+            return f"Could not create data type (HTTP {e.status_code}): {_http_error_detail(e)}"
         return f"Created data type {created['id']}: " + json.dumps(_slim_v1_spec(created))
 
     if base_type == "scale" and len(scale_labels or []) != 5:
@@ -331,8 +324,8 @@ def create_data_type(
             unit=unit,
             scale_labels=scale_labels,
         )
-    except urllib.error.HTTPError as e:
-        return f"Could not create data type (HTTP {e.code}): {_http_error_detail(e)}"
+    except FulcraAPIError as e:
+        return f"Could not create data type (HTTP {e.status_code}): {_http_error_detail(e)}"
     catalog_id = f"{ANNOTATION_ID_BY_TYPE[base_type]}/{ann['id']}"
     return f"Created data type {catalog_id}: " + json.dumps(ann)
 
@@ -653,9 +646,9 @@ def archive_data_type(data_type: str) -> str:
             data_type_management.archive_data_type(fulcra, v1_base, type_uuid)
         else:
             fulcra.delete_annotation(type_uuid)
-    except urllib.error.HTTPError as e:
+    except FulcraAPIError as e:
         # The server responds 403 for IDs that don't exist or belong to another user.
-        if e.code in (403, 404):
+        if e.status_code in (403, 404):
             return (
                 f"No user-defined data type of this user found with ID {data_type!r}."
             )
@@ -685,9 +678,9 @@ def restore_data_type(data_type: str) -> str:
             )
         else:
             restored = fulcra.restore_annotation(type_uuid)
-    except urllib.error.HTTPError as e:
+    except FulcraAPIError as e:
         # The server responds 403 for IDs that don't exist or belong to another user.
-        if e.code in (403, 404):
+        if e.status_code in (403, 404):
             return f"No archived data type of this user found with ID {data_type!r}."
         raise
     return f"Restored data type {data_type}: " + json.dumps(restored)
@@ -774,8 +767,8 @@ def record_data(
 
     try:
         entries = fulcra.v1_catalog(data_type=data_type)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except FulcraAPIError as e:
+        if e.status_code == 404:
             return f"No data type found with ID {data_type!r}. Use get_data_catalog to list available types."
         raise
     if len(entries) != 1:
@@ -860,8 +853,8 @@ def record_data(
     if tags:
         try:
             record["tags"] = [t["id"] for t in fulcra.create_tags(tags)]
-        except urllib.error.HTTPError as e:
-            return f"Could not resolve tags (HTTP {e.code})."
+        except FulcraAPIError as e:
+            return f"Could not resolve tags (HTTP {e.status_code})."
 
     validation_errors = fulcra.validate_records(target_type, [record], api_version)
     if validation_errors:
@@ -918,8 +911,8 @@ def delete_records(data_type: str, record_ids: list[str]) -> str:
     fulcra = get_fulcra_object()
     try:
         entries = fulcra.v1_catalog(data_type=data_type)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except FulcraAPIError as e:
+        if e.status_code == 404:
             return f"No data type found with ID {data_type!r}. Use get_data_catalog to list available types."
         raise
     # Only the user's own types: a type someone shares is in their account.
@@ -1316,8 +1309,8 @@ def get_data_catalog(
         catalog = fulcra.v1_catalog(
             data_type=data_type, category=category, fulcra_userid=fulcra_userid
         )
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except FulcraAPIError as e:
+        if e.status_code == 404:
             return _data_type_not_shared_message(fulcra, data_type, fulcra_userid) or (
                 f"No data type found with ID {data_type!r}{owner}. Call get_data_catalog without arguments to list all available types."
             )
@@ -1343,9 +1336,9 @@ def get_data_catalog(
                 schema = fulcra.v1_catalog_schema(
                     entry["id"], "v1", fulcra_userid=entry.get("fulcra_userid")
                 )
-            except urllib.error.HTTPError as e:
+            except FulcraAPIError as e:
                 logger.warning(
-                    "data_type_schema_unavailable", data_type=entry["id"], status=e.code
+                    "data_type_schema_unavailable", data_type=entry["id"], status=e.status_code
                 )
             else:
                 fields, required = _user_defined_fields(schema)
@@ -1365,9 +1358,9 @@ def get_data_catalog(
                         query={"fulcra_userid": owner_id} if owner_id else None,
                     )
                 )
-            except urllib.error.HTTPError as e:
+            except FulcraAPIError as e:
                 logger.warning(
-                    "annotation_definition_unavailable", data_type=entry["id"], status=e.code
+                    "annotation_definition_unavailable", data_type=entry["id"], status=e.status_code
                 )
             else:
                 slim.update(_annotation_details(definition))
@@ -1434,10 +1427,10 @@ def get_time_series(
             end_time=end_time,
             **kwargs,
         )
-    except urllib.error.HTTPError as e:
-        if e.code in (400, 404, 422):
+    except FulcraAPIError as e:
+        if e.status_code in (400, 404, 422):
             return (
-                f"Could not retrieve {data_type!r} (HTTP {e.code}). Only data types "
+                f"Could not retrieve {data_type!r} (HTTP {e.status_code}). Only data types "
                 "that get_data_catalog lists under get_time_series are supported "
                 "by this tool; other types can be read with get_records."
             )
@@ -1560,10 +1553,10 @@ def _collect_updates(
     for uid, name in polled:
         try:
             peer_updates = fulcra.data_updates(start_time, end_time, fulcra_userid=uid)
-        except urllib.error.HTTPError as e:
-            shared[uid] = {"name": name, "error": f"HTTP {e.code}"}
+        except FulcraAPIError as e:
+            shared[uid] = {"name": name, "error": f"HTTP {e.status_code}"}
             continue
-        except (TimeoutError, urllib.error.URLError):
+        except FulcraRequestError:
             shared[uid] = {"name": name, "error": "timeout"}
             continue
         if peer_updates.get("data_types") or peer_updates.get("file_changes"):
@@ -1980,10 +1973,10 @@ def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> d
     """Browse folders or resolve an exact file using metadata only."""
     try:
         listing = fulcra.list_files(path, fulcra_userid=fulcra_userid)
-    except urllib.error.HTTPError as e:
+    except FulcraAPIError as e:
         # A single shared file is not a listable folder; fall through to
         # resolving `path` as a file before concluding nothing is shared.
-        if fulcra_userid and e.code == 403:
+        if fulcra_userid and e.status_code == 403:
             listing = {}
         else:
             raise
@@ -2258,8 +2251,8 @@ def restore_file(version_id: str) -> str:
     fulcra = get_fulcra_object()
     try:
         file_version = fulcra.get_file_by_version(version_id)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except FulcraAPIError as e:
+        if e.status_code == 404:
             return (
                 f"No file version found with ID {version_id!r}. Use list_files "
                 "with include_versions=true to find version IDs."
@@ -2640,8 +2633,8 @@ def delete_share(share_id: str) -> str:
     if mine is not None:
         try:
             fulcra.delete_datashare(mine["datashare_id"])
-        except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
+        except FulcraAPIError as e:
+            if e.status_code in (403, 404):
                 return f"Share {share_id!r} is already gone. list_shares lists the current ones."
             raise
         return f"Deleted share {mine['datashare_id']}; its recipients no longer have access."
@@ -2703,11 +2696,11 @@ def _slim_group(group: dict) -> dict:
     }
 
 
-def _group_http_error(e: urllib.error.HTTPError, group_id: str) -> str | None:
+def _group_http_error(e: FulcraAPIError, group_id: str) -> str | None:
     """Map a missing group to a client-facing message; anything else (401 =
     session expired, 403 = not the owner) is left to the caller or to
     _friendly_http_errors."""
-    if e.code == 404:
+    if e.status_code == 404:
         return f"No group found with ID {group_id!r}. Use get_groups to list groups."
     return None
 
@@ -2734,7 +2727,7 @@ def get_groups(group_id: str | None = None, subscribed_only: bool = False) -> st
     if group_id is not None:
         try:
             group = fulcra.get_group(group_id)
-        except urllib.error.HTTPError as e:
+        except FulcraAPIError as e:
             if msg := _group_http_error(e, group_id):
                 return msg
             raise
@@ -2760,8 +2753,8 @@ def join_group(group_id: str) -> str:
     fulcra = get_fulcra_object()
     try:
         membership = fulcra.join_group(group_id)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except FulcraAPIError as e:
+        if e.status_code == 404:
             return f"No group found with ID {group_id!r}. Use get_groups to list groups."
         raise
     return f"Joined group {group_id}: " + json.dumps(membership)
@@ -2785,10 +2778,10 @@ def leave_group(group_id: str, delete: bool = False) -> str:
     if delete:
         try:
             fulcra.delete_group(group_id)
-        except urllib.error.HTTPError as e:
+        except FulcraAPIError as e:
             if msg := _group_http_error(e, group_id):
                 return msg
-            if e.code == 403:
+            if e.status_code == 403:
                 return (
                     f"Only the group's owner can delete it; this user does not own "
                     f"{group_id}. Without delete, leave_group leaves it instead."
@@ -2798,7 +2791,7 @@ def leave_group(group_id: str, delete: bool = False) -> str:
     try:
         # The server also returns success when the user was not a member.
         fulcra.leave_group(group_id)
-    except urllib.error.HTTPError as e:
+    except FulcraAPIError as e:
         if msg := _group_http_error(e, group_id):
             return msg
         raise

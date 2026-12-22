@@ -1,7 +1,7 @@
 """Exercise browsing through real SDK metadata queries, not SDK method mocks."""
 
 import json
-import urllib.error
+from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
 from fulcra_api.core import FulcraAPI
@@ -50,7 +50,7 @@ async def test_exact_file_metadata_query(call, monkeypatch, tool, name, owner):
             return json.dumps({"files": [{"name": name, "path": "/shared"}]})
         assert query["path"] == f"/shared/{name}" and "name" not in query
         if owner:
-            raise urllib.error.HTTPError(endpoint, 403, "Forbidden", None, None)
+            raise FulcraAPIError(403, "Forbidden", url=endpoint)
         return json.dumps({"folders": [], "files": []})
 
     monkeypatch.setattr(sdk, "fulcra_api", backend)
@@ -75,7 +75,7 @@ async def test_denied_browsing_never_changes_owner_or_lists_parent(call, monkeyp
         assert query["path"] == "/shared/README" or (
             code == 403 and query["path"] == "/shared" and query["name"] == "README"
         )
-        raise urllib.error.HTTPError(endpoint, code, "Denied", None, None)
+        raise FulcraAPIError(code, "Denied", url=endpoint)
 
     monkeypatch.setattr(sdk, "fulcra_api", backend)
     monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)

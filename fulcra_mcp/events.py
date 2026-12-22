@@ -6,7 +6,7 @@ import binascii
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Literal
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -62,18 +62,18 @@ def protocol_errors(handler):
     async def wrapped(self, *args):
         try:
             return await handler(self, *args)
-        except HTTPError as exc:
+        except FulcraAPIError as exc:
             code = {
                 401: -32024,
                 403: -32024,
                 404: -32023,
                 422: -32602,
                 429: -32025,
-            }.get(exc.code, -32603)
+            }.get(exc.status_code, -32603)
             raise MCPError(
                 code=code,
                 message="Webhook API request failed.",
-                data={"httpStatus": exc.code},
+                data={"httpStatus": exc.status_code},
             ) from None
 
     return wrapped

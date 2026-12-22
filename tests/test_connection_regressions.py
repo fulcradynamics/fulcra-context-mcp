@@ -1,7 +1,7 @@
 """Authorization outcomes and semantic discovery against real catalog projection."""
 import json
 from copy import deepcopy
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
 from fulcra_api.connections import CHANNEL_FIELDS
@@ -21,7 +21,7 @@ def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, st
             api.get_fulcra_userid = lambda: PEER
         else:
             def denied():
-                raise HTTPError('synthetic', 403, 'denied', {}, None)
+                raise FulcraAPIError(403, 'denied')
             api.get_datashares = denied
         raise TimeoutError()
     api.record_data_type = write

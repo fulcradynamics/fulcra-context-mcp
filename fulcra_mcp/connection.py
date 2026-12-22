@@ -5,7 +5,7 @@ One authenticated request client; no ambient credentials or sharing changes.
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 
 import jsonschema
 from fulcra_api import connections, records
@@ -152,12 +152,12 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
             try:
                 api.record_data_type(outbox, [record], 'v1', delivery='immediate')
                 uploaded = True
-            except HTTPError as exc:
-                if exc.code < 500:
+            except FulcraAPIError as exc:
+                if exc.status_code < 500:
                     return {**result, 'status': 'uncertain' if attempt else 'rejected',
                             'retryable': False,
                             'reason': 'Permission or validation denied. Do not retry or bypass denial.'}
-            except (TimeoutError, ConnectionError, OSError):
+            except (FulcraRequestError, TimeoutError, ConnectionError, OSError):
                 pass  # Uncertain transport: read first, then retry the same payload/ID.
             for poll in range(2):
                 observed = _readback(api, entry, record)
@@ -176,7 +176,7 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
     except Exception as exc:
         if attempted:
             if (isinstance(exc, (ValueError, jsonschema.ValidationError))
-                    or isinstance(exc, HTTPError) and exc.code < 500):
+                    or isinstance(exc, FulcraAPIError) and exc.status_code < 500):
                 return {**result, 'status': 'uncertain', 'retryable': False,
                         'reason': 'Write not verified; authorization or validation stopped further attempts. Do not retry or bypass denial.'}
             return {**result, 'status': 'uncertain', 'reason': 'Write not verified. Keep this ID and content; do not bypass permission denial.'}
