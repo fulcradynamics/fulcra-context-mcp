@@ -38,11 +38,8 @@ def sent_user_agents(monkeypatch) -> list[str | None]:
         seen.append(request.headers.get("User-Agent"))
         return httpx.Response(200, json={})
 
-    # Every client the code under test builds gets this network.
-    monkeypatch.setattr(
-        FulcraAPI, "_default_http_client",
-        lambda self: httpx.Client(transport=httpx.MockTransport(api_server)),
-    )
+    # The clients the server builds share credentials.http_client().
+    monkeypatch.setattr(credentials, "HTTP_TRANSPORT", httpx.MockTransport(api_server))
     return seen
 
 

@@ -230,6 +230,13 @@ def _sdk_transport(monkeypatch):
 
     monkeypatch.setattr(FulcraAPI, "_default_http_client", default_client)
 
+    # The clients credentials.py builds share one HTTP client; a fresh one per
+    # test, on the same no-network transport.
+    import fulcra_mcp.credentials as credentials
+
+    monkeypatch.setattr(credentials, "HTTP_TRANSPORT", httpx.MockTransport(_no_network))
+    monkeypatch.setattr(credentials, "_http_client", None)
+
     # Uploads to storage use their own client (file_transfer.py); a test
     # that sends one fakes STORAGE_TRANSPORT or _put_chunk.
     import fulcra_mcp.file_transfer as file_transfer

@@ -12,6 +12,7 @@
   credentials, the first tool call starts a device-code login.
 """
 
+import http.cookiejar
 import os
 import sys
 import threading
@@ -20,6 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import anyio.from_thread
+import httpx
 import structlog
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
@@ -45,6 +47,55 @@ AUTH_UNAVAILABLE = (
 )
 
 
+# ------------------------------------------------------- the HTTP client
+
+HTTP_TRANSPORT: httpx.BaseTransport | None = None  # tests replace the network
+
+_http_client: httpx.Client | None = None
+_http_client_lock = threading.Lock()
+
+
+def http_client() -> httpx.Client:
+    """The one HTTP client every ``FulcraAPI`` here sends through, so
+    requests reuse pooled connections instead of each tool call opening its
+    own (and never closing it).
+
+    Shared by every user's requests and by the worker threads: it holds no
+    credentials (fulcra-api sets Authorization and User-Agent per request)
+    and keeps no cookies. API requests time out after
+    ``settings.http_timeout_seconds``; fulcra-api's token requests and file
+    uploads set their own timeouts."""
+    global _http_client
+    with _http_client_lock:
+        if _http_client is None or _http_client.is_closed:
+            _http_client = httpx.Client(
+                transport=HTTP_TRANSPORT,
+                timeout=httpx.Timeout(
+                    settings.http_timeout_seconds,
+                    connect=min(10.0, settings.http_timeout_seconds),
+                ),
+                follow_redirects=True,  # fulcra-api follows writes' 303s
+                cookies=http.cookiejar.CookieJar(
+                    http.cookiejar.DefaultCookiePolicy(allowed_domains=[])
+                ),
+            )
+        return _http_client
+
+
+def close_http_client() -> None:
+    """Close the shared client, if it was opened (at shutdown). A later
+    request opens a new one."""
+    global _http_client
+    with _http_client_lock:
+        client, _http_client = _http_client, None
+    if client is not None:
+        client.close()
+
+
+def _client(**kwargs) -> FulcraAPI:
+    return FulcraAPI(http_client=http_client(), **fulcra_api_kwargs(), **kwargs)
+
+
 # ------------------------------------------------------------------ hosted
 
 
@@ -56,12 +107,11 @@ def _hosted_api(access_token: str, expires_at: float | None) -> FulcraAPI:
             datetime.fromtimestamp(expires_at, UTC) if expires_at else None
         ),
     )
-    return FulcraAPI(
+    return _client(
         oidc_client_id=settings.oidc_client_id,
         oidc_domain=settings.fulcra_oidc_domain,
         oidc_audience=settings.fulcra_api,
         credentials=creds,
-        **fulcra_api_kwargs(),
     )
 
 
@@ -195,7 +245,7 @@ def _stdio_login_pending() -> FulcraAPI:
                 )
             _login_thread = threading.Thread(
                 target=_run_stdio_login,
-                args=(FulcraAPI(**fulcra_api_kwargs()),),
+                args=(_client(),),
                 daemon=True,
             )
             _login_thread.start()
@@ -221,7 +271,7 @@ def _stdio_fulcra() -> FulcraAPI:
     creds = _load_stdio_credentials()
     if creds is None or (creds.refresh_token is None and creds.is_expired()):
         return _stdio_login_pending()
-    api = FulcraAPI(credentials=creds, credentials_store=credentials_store(), **fulcra_api_kwargs())
+    api = _client(credentials=creds, credentials_store=credentials_store())
     try:
         api.refresh_if_expiring()
     except FulcraReauthRequired:
