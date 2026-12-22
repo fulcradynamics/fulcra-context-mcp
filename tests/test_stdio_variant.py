@@ -42,7 +42,7 @@ async def test_variant_over_stdio(variant, tmp_path):
 from unittest.mock import Mock
 from fulcra_mcp import credentials, main
 api = Mock()
-api.get_user_info.return_value = {'test_account': 'stdio'}
+api.user.info.return_value = {'test_account': 'stdio'}
 credentials._stdio_fulcra = lambda: api
 main.main()
 """

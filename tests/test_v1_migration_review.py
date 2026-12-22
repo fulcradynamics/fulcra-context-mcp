@@ -14,7 +14,7 @@ END = "2026-10-05T13:00:00-07:00"
 
 def configure_schema(fake, base, version, fields):
     type_id = f"{base}/{TYPE_UUID}"
-    fake.v1_catalog.return_value = [{
+    fake.catalog.list.return_value = [{
         "id": type_id, "api_version": version, "recordable": True,
         "fulcra_userid": FAKE_USER_ID,
     }]
@@ -23,10 +23,10 @@ def configure_schema(fake, base, version, fields):
         "tags": {"type": "array", "items": {"type": "string", "format": "uuid"}},
         **fields,
     }}
-    fake.v1_catalog_schema.return_value = schema
+    fake.catalog.schema.return_value = schema
     validate_for_real(fake)
-    fake.record_data_type.return_value = {"upload_id": "audit"}
-    fake.create_tags.return_value = [{"id": TYPE_UUID}]
+    fake.records.upload.return_value = {"upload_id": "audit"}
+    fake.tags.create_many.return_value = [{"id": TYPE_UUID}]
     return type_id
 
 
@@ -54,7 +54,7 @@ async def test_legacy_annotation_records_with_real_sdk_validation(call, fake_ful
         args["value"] = value
     text = await call("record_data", args)
     assert text.startswith("Recorded 1 "), text
-    target, rows, version = fake_fulcra.record_data_type.call_args.args
+    target, rows, version = fake_fulcra.records.upload.call_args.args
     assert (target, version) == (base, "v1alpha1")
     assert rows[0]["sources"] == ["com.fulcradynamics.mcp", f"com.fulcradynamics.annotation.{TYPE_UUID}"]
     assert rows[0]["tags"] == [TYPE_UUID]
@@ -80,7 +80,7 @@ async def test_v1_replacements_preserve_message_duration_and_metric_values(call,
         args["value"] = value
     text = await call("record_data", args)
     assert text.startswith("Recorded 1 "), text
-    target, rows, version = fake_fulcra.record_data_type.call_args.args
+    target, rows, version = fake_fulcra.records.upload.call_args.args
     assert (target, version) == (type_id, "v1")
     assert "recorded_at" not in rows[0]
     assert rows[0]["start_time"] == START
@@ -120,10 +120,10 @@ async def test_v1_peer_records_use_full_id_and_owner(call, monkeypatch, base):
 
 @pytest.mark.parametrize("tool", ["archive_data_type", "restore_data_type"])
 async def test_legacy_bare_uuid_lifecycle_still_supported(call, fake_fulcra, tool):
-    fake_fulcra.restore_annotation.return_value = {"id": TYPE_UUID}
+    fake_fulcra.data_types.restore_annotation.return_value = {"id": TYPE_UUID}
     text = await call(tool, {"data_type": TYPE_UUID})
     assert text.startswith("Archived" if tool.startswith("archive") else "Restored")
-    method = fake_fulcra.delete_annotation if tool.startswith("archive") else fake_fulcra.restore_annotation
+    method = fake_fulcra.data_types.delete_annotation if tool.startswith("archive") else fake_fulcra.data_types.restore_annotation
     method.assert_called_once_with(TYPE_UUID)
 
 
@@ -140,7 +140,7 @@ async def test_legacy_boolean_values_remain_recordable(call, fake_fulcra, value)
 @pytest.mark.parametrize("base", ["Event", "Metric"])
 async def test_shared_v1_catalog_schema_uses_owner(call, fake_fulcra, base):
     type_id = f"{base}/{TYPE_UUID}"
-    fake_fulcra.v1_catalog.return_value = [{
+    fake_fulcra.catalog.list.return_value = [{
         "id": type_id, "api_version": "v1", "class": base.lower(),
         "fulcra_userid": PEER, "categories": ["shared_type"], "recordable": False,
     }]
@@ -148,17 +148,17 @@ async def test_shared_v1_catalog_schema_uses_owner(call, fake_fulcra, base):
         if fulcra_userid != PEER:
             raise http_error(404)
         return {"properties": {"note": NOTE}}
-    fake_fulcra.v1_catalog_schema.side_effect = schema
+    fake_fulcra.catalog.schema.side_effect = schema
     text = await call("get_data_catalog", {"data_type": type_id})
     assert text.startswith("Available data types"), text
     entries = [e for g in json.loads(text[text.index("{"):]).values() for e in g]
     assert entries[0]["fields"] == {"note": "string"}
     assert entries[0]["recordable"] is False
-    fake_fulcra.v1_catalog_schema.assert_called_once_with(type_id, "v1", fulcra_userid=PEER)
+    fake_fulcra.catalog.schema.assert_called_once_with(type_id, "v1", fulcra_userid=PEER)
 
 
 async def test_shared_catalog_preserves_owner(call, fake_fulcra):
-    fake_fulcra.v1_catalog.return_value = [{
+    fake_fulcra.catalog.list.return_value = [{
         "id": f"Event/{TYPE_UUID}", "api_version": "v1", "class": "event",
         "fulcra_userid": PEER, "categories": ["shared_type"], "recordable": False,
     }]
@@ -169,8 +169,8 @@ async def test_shared_catalog_preserves_owner(call, fake_fulcra):
 
 async def test_catalog_exposes_nested_message_schema(call, fake_fulcra):
     type_id = f"Event/{TYPE_UUID}"
-    fake_fulcra.v1_catalog.return_value = [{"id": type_id, "api_version": "v1", "class": "event"}]
-    fake_fulcra.v1_catalog_schema.return_value = {
+    fake_fulcra.catalog.list.return_value = [{"id": type_id, "api_version": "v1", "class": "event"}]
+    fake_fulcra.catalog.schema.return_value = {
         "properties": {"coord": {"type": "object", "required": ["body"],
                                    "properties": {"body": NOTE}}}, "required": ["coord"],
     }
@@ -187,8 +187,8 @@ async def test_catalog_exposes_nested_message_schema(call, fake_fulcra):
 ])
 async def test_catalog_field_rules_preserve_valid_values(call, fake_fulcra, field, value):
     type_id = f"Event/{TYPE_UUID}"
-    fake_fulcra.v1_catalog.return_value = [{"id": type_id, "api_version": "v1", "class": "event"}]
-    fake_fulcra.v1_catalog_schema.return_value = {
+    fake_fulcra.catalog.list.return_value = [{"id": type_id, "api_version": "v1", "class": "event"}]
+    fake_fulcra.catalog.schema.return_value = {
         "properties": {"state": field}, "required": ["state"],
     }
     jsonschema.validate(value, field)
@@ -210,20 +210,20 @@ async def test_catalog_field_rules_preserve_valid_values(call, fake_fulcra, fiel
     f"/{TYPE_UUID}",
 ])
 async def test_malformed_lifecycle_ids_do_not_mutate_types(call, fake_fulcra, tool, data_type):
-    fake_fulcra.update_data_type.return_value = {"id": f"Event/{TYPE_UUID}"}
+    fake_fulcra.data_types.update.return_value = {"id": f"Event/{TYPE_UUID}"}
     text = await call(tool, {"data_type": data_type})
     assert "not a valid ID" in text or "not a user-defined data type ID" in text, text
-    fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.update.assert_not_called()
     fake_fulcra.data_types.archive.assert_not_called()
     fake_fulcra.data_types.restore.assert_not_called()
-    fake_fulcra.delete_annotation.assert_not_called()
-    fake_fulcra.restore_annotation.assert_not_called()
+    fake_fulcra.data_types.delete_annotation.assert_not_called()
+    fake_fulcra.data_types.restore_annotation.assert_not_called()
 
 
 @pytest.mark.parametrize("tool", ["archive_data_type", "restore_data_type"])
 async def test_annotation_lifecycle_uses_its_uuid(call, fake_fulcra, tool):
-    fake_fulcra.restore_annotation.return_value = {"id": TYPE_UUID}
+    fake_fulcra.data_types.restore_annotation.return_value = {"id": TYPE_UUID}
     text = await call(tool, {"data_type": f"MomentAnnotation/{TYPE_UUID}"})
     assert text.startswith("Archived" if tool.startswith("archive") else "Restored"), text
-    method = fake_fulcra.delete_annotation if tool.startswith("archive") else fake_fulcra.restore_annotation
+    method = fake_fulcra.data_types.delete_annotation if tool.startswith("archive") else fake_fulcra.data_types.restore_annotation
     method.assert_called_once_with(TYPE_UUID)

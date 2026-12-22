@@ -171,7 +171,7 @@ async def test_create_record_read_archive_restore(call, local_fulcra, base, opti
         await wait_for_record(call, type_id, start, end, lambda r: r.get("note") == marker)
     finally:
         if row:
-            local_fulcra.record_data_type("DeletedRecord", [{
+            local_fulcra.records.upload("DeletedRecord", [{
                 "data_type": type_id.split("/")[0], "record_id": row["id"],
             }], "v1" if base in ("event", "metric") else "v1alpha1")
         await call("archive_data_type", {"data_type": type_id})
@@ -221,7 +221,7 @@ async def test_v1_nested_workspace_and_peer_read(call, local_fulcra):
         if share_id:
             await call("delete_share", {"share_id": share_id})
         if row:
-            local_fulcra.record_data_type("DeletedRecord", [{
+            local_fulcra.records.upload("DeletedRecord", [{
                 "data_type": "Event", "record_id": row["id"],
             }], "v1")
         await call("archive_data_type", {"data_type": type_id})
@@ -240,7 +240,7 @@ async def test_nested_schema_constraints_survive_catalog_roundtrip(call, local_f
     try:
         # The ETL validates the original schema, so accepting this locally can
         # yield an upload ID followed by a silently dropped record.
-        errors = local_fulcra.validate_records(type_id, [{"coord": {"body": 42}}], "v1")
+        errors = local_fulcra.records.validate(type_id, [{"coord": {"body": 42}}], "v1")
         assert errors, "invalid nested message passed SDK validation"
     finally:
         await call("archive_data_type", {"data_type": type_id})
@@ -294,7 +294,7 @@ async def test_nullable_schema_catalog_matches_sdk_validation(call, local_fulcra
     assert created.startswith("Created data type "), created
     type_id = created.split(": ", 1)[0].removeprefix("Created data type ")
     try:
-        assert not local_fulcra.validate_records(type_id, [{"state": None}], "v1")
+        assert not local_fulcra.records.validate(type_id, [{"state": None}], "v1")
         catalog = payload(await call("get_data_catalog", {"data_type": type_id}))
         [entry] = [e for group in catalog.values() for e in group]
         assert entry["required_fields"] == ["state"]

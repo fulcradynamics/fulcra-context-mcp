@@ -8,7 +8,7 @@ async def test_single_v1_record_defaults_to_immediate(call, fake_fulcra):
     _own_channel(fake_fulcra)
     text = await call('record_data', {'data_type': CHANNEL, 'fields': MESSAGE})
     assert 'upload ID up-1' in text
-    assert fake_fulcra.record_data_type.call_args.kwargs == {'delivery': 'immediate'}
+    assert fake_fulcra.records.upload.call_args.kwargs == {'delivery': 'immediate'}
 
 
 @pytest.mark.parametrize('delivery', ['immediate', 'batch'])
@@ -18,7 +18,7 @@ async def test_explicit_delivery(call, fake_fulcra, delivery):
         'data_type': CHANNEL, 'fields': MESSAGE, 'delivery': delivery,
     })
     assert 'upload ID up-1' in text
-    assert fake_fulcra.record_data_type.call_args.kwargs == (
+    assert fake_fulcra.records.upload.call_args.kwargs == (
         {'delivery': 'immediate'} if delivery == 'immediate' else {}
     )
 
@@ -26,12 +26,12 @@ async def test_explicit_delivery(call, fake_fulcra, delivery):
 @pytest.mark.parametrize('delivery', [None, 'batch'])
 async def test_legacy_records_use_batch(call, fake_fulcra, delivery):
     _own_channel(fake_fulcra, type_id='MomentAnnotation', api_version='v1alpha1')
-    fake_fulcra.v1_catalog_schema.return_value = {'properties': {'sources': {}, 'note': {}}}
+    fake_fulcra.catalog.schema.return_value = {'properties': {'sources': {}, 'note': {}}}
     text = await call('record_data', {
         'data_type': 'MomentAnnotation', 'note': 'hello', 'delivery': delivery,
     })
     assert 'upload ID up-1' in text
-    assert fake_fulcra.record_data_type.call_args.kwargs == {}
+    assert fake_fulcra.records.upload.call_args.kwargs == {}
 
 
 async def test_legacy_immediate_rejected_before_writes(call, fake_fulcra):
@@ -41,8 +41,8 @@ async def test_legacy_immediate_rejected_before_writes(call, fake_fulcra):
         'delivery': 'immediate',
     })
     assert 'Immediate delivery is only supported for v1 data types' in text
-    fake_fulcra.record_data_type.assert_not_called()
-    fake_fulcra.create_tags.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
+    fake_fulcra.tags.create_many.assert_not_called()
 
 
 async def test_unknown_delivery_rejected(client, fake_fulcra):
@@ -50,7 +50,7 @@ async def test_unknown_delivery_rejected(client, fake_fulcra):
         'data_type': CHANNEL, 'delivery': 'eventually',
     }, raise_on_error=False)
     assert result.is_error
-    fake_fulcra.v1_catalog.assert_not_called()
+    fake_fulcra.catalog.list.assert_not_called()
 
 
 @pytest.mark.parametrize('endpoint', ['standard', 'openai', 'claude', 'hermes'])
@@ -76,7 +76,7 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
         return httpx.Response(200, json={"upload_id": "offline-upload"})
 
     api = real_sdk(storage)
-    fake_fulcra.record_data_type.side_effect = api.record_data_type
+    fake_fulcra.records.upload.side_effect = api.records.upload
     async with Client(factories[endpoint]()) as client:
         tool = next(t for t in await client.list_tools() if t.name == 'record_data')
         prop = tool.input_schema['properties']['delivery']

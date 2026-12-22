@@ -77,7 +77,7 @@ def validate(values):
 
 
 def find_type(api, own):
-    entries = [e for e in api.v1_catalog(fulcra_userid=own)
+    entries = [e for e in api.catalog.list(fulcra_userid=own)
                if e.get('name') == NAME and e.get('fulcra_userid') == own and e.get('api_version') == 'v1'
                and str(e.get('id')).startswith('Event/') and not e.get('deprecated')]
     # Concurrent first saves may create duplicates; consistently use one.
@@ -86,7 +86,7 @@ def find_type(api, own):
 
 def _check_state_shares(api, entry):
     # Do not deliberately use state as a shared channel.
-    for share in api.get_datashares():
+    for share in api.shares.list_outgoing():
         if entry and not share.get('share_all_data') and share.get('fulcra_data_types') == [entry['id']]:
             raise ValueError('State storage has a targeted share; use separate storage.')
 
@@ -125,9 +125,9 @@ def _save(api, change):
         change(document)
         description = json.dumps(document, ensure_ascii=False, separators=(',', ':'))
         if entry is None:
-            api.create_data_type('Event', {'name': NAME, 'description': description})
+            api.data_types.create({'id': 'Event', 'api_version': 'v1'}, NAME, description=description)
         else:
-            api.update_data_type('Event', entry['id'].split('/', 1)[1], {'description': description})
+            api.data_types.update('Event', entry['id'].split('/', 1)[1], {'description': description})
         if (current := _state(api))[0] != own or current[2] != document:
             raise ValueError('Preference save not verified; reload before retrying.')
         return document

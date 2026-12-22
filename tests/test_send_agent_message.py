@@ -73,13 +73,13 @@ async def test_http_denial_is_nonretryable_tool_response(call, connected):
     assert len(connected.writes) == 1
 
 async def test_rejects_group_and_malformed_connection(call, connected):
-    connected.shares[0]['permissions'].append({'allowed_fulcra_userid':MID})
+    connected.datashares[0]['permissions'].append({'allowed_fulcra_userid':MID})
     for connection in (PEER, ' '+PEER):
         result = json.loads(await call('send_agent_message', dict(connection=connection, sender='a', body='x', record_id=MID)))
         assert result['status'] == 'rejected' and not connected.writes
 
 async def test_latest_has_no_required_range_and_uses_sdk(call, fake_fulcra, monkeypatch):
-    fake_fulcra.resolve_data_type.return_value = [{'id':OUT,'fulcra_userid':OWN,'api_version':'v1','record_spec':{'type':'event'}}]
+    fake_fulcra.catalog.resolve.return_value = [{'id':OUT,'fulcra_userid':OWN,'api_version':'v1','record_spec':{'type':'event'}}]
     fake_fulcra.get_fulcra_userid.return_value = OWN
     fake_fulcra.records.get.return_value = [{'id':MID,'body':'hello'}]
     text = await call('get_records', {'data_type':OUT,'latest':True})

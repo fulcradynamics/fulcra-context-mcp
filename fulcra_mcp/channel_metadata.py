@@ -56,7 +56,7 @@ def save_metadata(api, own, data_type, metadata, expected=None):
         raise ValueError('Channel metadata changed; reload before writing.')
     updated = write_metadata(description, metadata)
     if updated != description:
-        api.update_data_type('Event', data_type.split('/')[1], {'description': updated})
+        api.data_types.update('Event', data_type.split('/')[1], {'description': updated})
     if channel_entry(api, own, data_type).get('description') != updated:
         raise ValueError('Channel metadata save not verified.')
 

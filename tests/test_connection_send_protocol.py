@@ -28,19 +28,19 @@ async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, auth
     for owner in owners:
         fake = sdk_fake(FulcraAPI)
         fake.get_fulcra_userid.return_value = owner
-        fake.resolve_data_type.side_effect = lambda channel, fulcra_userid: [dict(
+        fake.catalog.resolve.side_effect = lambda channel, fulcra_userid: [dict(
             id=channel, fulcra_userid=PEER if channel == incoming else owners[0],
             description='connect-our-agents channel', recordable=True, api_version='v1')]
-        fake.get_shared_datasets.return_value = [dict(grant_type='user', sharing_fulcra_userid=PEER,
+        fake.shares.list_incoming.return_value = [dict(grant_type='user', sharing_fulcra_userid=PEER,
             datashare_name='connect-our-agents: test', fulcra_data_types=[incoming])]
-        fake.get_datashares.return_value = [dict(id=GRANT, datashare_name='connect-agents-with-anyone: test', share_all_data=False, fulcra_data_types=[OUTBOX], permissions=[dict(allowed_fulcra_userid=PEER)])]
-        fake.validate_records.return_value = []
+        fake.shares.list_outgoing.return_value = [dict(id=GRANT, datashare_name='connect-agents-with-anyone: test', share_all_data=False, fulcra_data_types=[OUTBOX], permissions=[dict(allowed_fulcra_userid=PEER)])]
+        fake.records.validate.return_value = []
         saved[owner] = []
         def record(target, rows, version, owner=owner, *, delivery=None):
             assert delivery == 'immediate'
             saved[owner].extend(rows)
             return {'upload_id': 'synthetic'}
-        fake.record_data_type.side_effect = record
+        fake.records.upload.side_effect = record
         fake.records.get.side_effect = lambda entry, *args, owner=owner: (
             [target] if entry['id'] == incoming else list(saved[owner]))
         clients[owner] = fake

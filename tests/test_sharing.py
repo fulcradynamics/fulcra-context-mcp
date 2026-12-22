@@ -23,7 +23,7 @@ def _payload(text: str) -> dict | list:
 
 async def test_create_share_maps_folders_and_files_to_file_prefixes(call, fake_fulcra):
     # The server wraps the created record: {"datashare": {...}}.
-    fake_fulcra.create_datashare.return_value = {
+    fake_fulcra.shares.create.return_value = {
         "datashare": {
             "datashare_id": "s1",
             "datashare_name": "trip",
@@ -41,7 +41,7 @@ async def test_create_share_maps_folders_and_files_to_file_prefixes(call, fake_f
             "data_types": ["calendar_events"],
         },
     )
-    kwargs = fake_fulcra.create_datashare.call_args.kwargs
+    kwargs = fake_fulcra.shares.create.call_args.kwargs
     assert kwargs["fulcra_data_types"] == [
         "calendar_events",
         "file:/notes.md",
@@ -59,7 +59,7 @@ async def test_create_share_maps_folders_and_files_to_file_prefixes(call, fake_f
 
 
 async def test_create_share_file_history_prefix(call, fake_fulcra):
-    fake_fulcra.create_datashare.return_value = {}
+    fake_fulcra.shares.create.return_value = {}
     await call(
         "create_share",
         {
@@ -69,16 +69,16 @@ async def test_create_share_file_history_prefix(call, fake_fulcra):
             "include_file_history": True,
         },
     )
-    kwargs = fake_fulcra.create_datashare.call_args.kwargs
+    kwargs = fake_fulcra.shares.create.call_args.kwargs
     assert kwargs["fulcra_data_types"] == ["filehistory:/shared/"]
 
 
 async def test_create_share_root_folder_is_single_slash(call, fake_fulcra):
-    fake_fulcra.create_datashare.return_value = {}
+    fake_fulcra.shares.create.return_value = {}
     await call(
         "create_share", {"name": "all files", "with_user_ids": [PARTNER], "file_paths": ["/"]}
     )
-    assert fake_fulcra.create_datashare.call_args.kwargs["fulcra_data_types"] == ["file:/"]
+    assert fake_fulcra.shares.create.call_args.kwargs["fulcra_data_types"] == ["file:/"]
 
 
 @pytest.mark.parametrize("bad", ["", " ", ".", "./", "/./", "/shared/../", "a/../.."])
@@ -87,16 +87,16 @@ async def test_create_share_rejects_paths_that_could_widen_to_root(call, fake_fu
         "create_share", {"name": "x", "with_user_ids": [PARTNER], "file_paths": [bad]}
     )
     assert "Invalid share path" in text
-    fake_fulcra.create_datashare.assert_not_called()
+    fake_fulcra.shares.create.assert_not_called()
 
 
 async def test_create_share_normalizes_ordinary_paths(call, fake_fulcra):
-    fake_fulcra.create_datashare.return_value = {}
+    fake_fulcra.shares.create.return_value = {}
     await call(
         "create_share",
         {"name": "x", "with_user_ids": [PARTNER], "file_paths": [" shared//trip/ ", "a/b.txt"]},
     )
-    assert fake_fulcra.create_datashare.call_args.kwargs["fulcra_data_types"] == [
+    assert fake_fulcra.shares.create.call_args.kwargs["fulcra_data_types"] == [
         "file:/a/b.txt",
         "file:/shared/trip/",
     ]
@@ -116,7 +116,7 @@ async def test_create_share_normalizes_ordinary_paths(call, fake_fulcra):
 async def test_create_share_argument_guards(call, fake_fulcra, args, expected):
     text = await call("create_share", args)
     assert expected in text
-    fake_fulcra.create_datashare.assert_not_called()
+    fake_fulcra.shares.create.assert_not_called()
 
 
 @pytest.mark.parametrize("bounds", [{"time_start": START}, {"time_end": END}, {"time_start": START, "time_end": END}])
@@ -126,7 +126,7 @@ async def test_create_share_rejects_time_bounds_on_file_shares(call, fake_fulcra
         {"name": "x", "with_user_ids": [PARTNER], "file_paths": ["/shared/"], **bounds},
     )
     assert "never time-bounded" in text
-    fake_fulcra.create_datashare.assert_not_called()
+    fake_fulcra.shares.create.assert_not_called()
 
 
 async def test_create_share_rejects_naive_times(client, fake_fulcra):
@@ -140,11 +140,11 @@ async def test_create_share_rejects_naive_times(client, fake_fulcra):
                 "time_start": "2026-08-01T00:00:00",
             },
         )
-    fake_fulcra.create_datashare.assert_not_called()
+    fake_fulcra.shares.create.assert_not_called()
 
 
 async def test_create_share_passes_groups_and_time_bounds(call, fake_fulcra):
-    fake_fulcra.create_datashare.return_value = {}
+    fake_fulcra.shares.create.return_value = {}
     await call(
         "create_share",
         {
@@ -155,7 +155,7 @@ async def test_create_share_passes_groups_and_time_bounds(call, fake_fulcra):
             "time_end": END,
         },
     )
-    kwargs = fake_fulcra.create_datashare.call_args.kwargs
+    kwargs = fake_fulcra.shares.create.call_args.kwargs
     assert kwargs["allowed_group_ids"] == ["g1"]
     assert kwargs["allowed_user_ids"] is None
     assert kwargs["time_start"].isoformat() == START
@@ -167,7 +167,7 @@ async def test_create_share_passes_groups_and_time_bounds(call, fake_fulcra):
 
 async def test_list_shares_filters_self_grant_and_flattens(call, fake_fulcra):
     fake_fulcra.get_fulcra_userid.return_value = ME
-    fake_fulcra.get_datashares.return_value = [
+    fake_fulcra.shares.list_outgoing.return_value = [
         {
             "datashare_id": "out1",
             "datashare_name": "trip",
@@ -178,7 +178,7 @@ async def test_list_shares_filters_self_grant_and_flattens(call, fake_fulcra):
             "share_all_data": False,
         }
     ]
-    fake_fulcra.get_shared_datasets.return_value = [
+    fake_fulcra.shares.list_incoming.return_value = [
         {"grant_type": "self", "sharing_fulcra_userid": ME, "fulcra_data_types": [], "share_all_data": True},
         {
             "grant_type": "user",
@@ -206,16 +206,16 @@ async def test_list_shares_filters_self_grant_and_flattens(call, fake_fulcra):
 
 async def test_list_shares_direction_limits_calls(call, fake_fulcra):
     fake_fulcra.get_fulcra_userid.return_value = ME
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
     result = _payload(await call("list_shares", {"direction": "outgoing"}))
     assert "incoming" not in result
-    fake_fulcra.get_shared_datasets.assert_not_called()
+    fake_fulcra.shares.list_incoming.assert_not_called()
 
 
 async def test_list_shares_survives_missing_own_id(call, fake_fulcra):
     fake_fulcra.get_fulcra_userid.side_effect = Exception("no token")
-    fake_fulcra.get_datashares.return_value = []
-    fake_fulcra.get_shared_datasets.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
+    fake_fulcra.shares.list_incoming.return_value = []
     result = _payload(await call("list_shares"))
     assert "own_fulcra_userid" not in result
 
@@ -224,25 +224,25 @@ async def test_list_shares_survives_missing_own_id(call, fake_fulcra):
 
 
 async def test_delete_share_unknown_id(call, fake_fulcra):
-    fake_fulcra.get_datashares.return_value = [{"datashare_id": "s1"}]
-    fake_fulcra.get_shared_datasets.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = [{"datashare_id": "s1"}]
+    fake_fulcra.shares.list_incoming.return_value = []
     text = await call("delete_share", {"share_id": "nope"})
     assert text.startswith("No share found with ID 'nope'")
-    fake_fulcra.delete_datashare.assert_not_called()
+    fake_fulcra.shares.delete.assert_not_called()
 
 
 async def test_delete_share_already_gone(call, fake_fulcra):
-    fake_fulcra.get_datashares.return_value = [{"datashare_id": "s1"}]
-    fake_fulcra.delete_datashare.side_effect = http_error(404)
+    fake_fulcra.shares.list_outgoing.return_value = [{"datashare_id": "s1"}]
+    fake_fulcra.shares.delete.side_effect = http_error(404)
     text = await call("delete_share", {"share_id": "s1"})
     assert "already gone" in text
 
 
 async def test_delete_share_deletes_this_users_own_share(call, fake_fulcra):
-    fake_fulcra.get_datashares.return_value = [{"datashare_id": "S1"}]
+    fake_fulcra.shares.list_outgoing.return_value = [{"datashare_id": "S1"}]
     text = await call("delete_share", {"share_id": "s1"})
-    fake_fulcra.delete_datashare.assert_called_once_with("S1")
-    fake_fulcra.delete_dataset_permission.assert_not_called()
+    fake_fulcra.shares.delete.assert_called_once_with("S1")
+    fake_fulcra.shares.leave.assert_not_called()
     assert "Deleted share S1" in text
 
 
@@ -250,12 +250,12 @@ async def test_delete_share_deletes_this_users_own_share(call, fake_fulcra):
 
 
 async def test_list_files_passes_user_id_and_maps_403(call, fake_fulcra):
-    fake_fulcra.list_files.return_value = {"folders": ["a"], "files": []}
+    fake_fulcra.files.list.return_value = {"folders": ["a"], "files": []}
     text = await call("list_files", {"path": "/shared/", "fulcra_userid": PARTNER})
-    fake_fulcra.list_files.assert_called_once_with("/shared", fulcra_userid=PARTNER)
+    fake_fulcra.files.list.assert_called_once_with("/shared", fulcra_userid=PARTNER)
     assert PARTNER in text
-    fake_fulcra.list_files.side_effect = http_error(403)
-    fake_fulcra.resolve_filepath.side_effect = Exception("File not found in Fulcra")
+    fake_fulcra.files.list.side_effect = http_error(403)
+    fake_fulcra.files.resolve.side_effect = Exception("File not found in Fulcra")
     text = await call("list_files", {"path": "/private/", "fulcra_userid": PARTNER})
     assert "has not shared" in text and "list_shares" in text
 
@@ -263,35 +263,35 @@ async def test_list_files_passes_user_id_and_maps_403(call, fake_fulcra):
 async def test_list_files_resolves_single_shared_file_after_folder_403(call, fake_fulcra):
     """Sharing exactly one file: listing it as a folder is denied, but resolving
     the file under its parent folder succeeds."""
-    fake_fulcra.list_files.side_effect = http_error(403)
-    fake_fulcra.resolve_filepath.return_value = [{"id": "f1", "name": "notes.txt", "path": "/shared"}]
+    fake_fulcra.files.list.side_effect = http_error(403)
+    fake_fulcra.files.resolve.return_value = [{"id": "f1", "name": "notes.txt", "path": "/shared"}]
     text = await call("list_files", {"path": "/shared/notes.txt", "fulcra_userid": PARTNER})
-    fake_fulcra.resolve_filepath.assert_called_once_with("/shared/notes.txt", fulcra_userid=PARTNER)
+    fake_fulcra.files.resolve.assert_called_once_with("/shared/notes.txt", fulcra_userid=PARTNER)
     assert "has not shared" not in text
     assert _payload(text)["files"][0]["id"] == "f1"
 
 
 async def test_list_files_without_user_id_keeps_old_error(call, fake_fulcra):
-    fake_fulcra.list_files.return_value = {"folders": [], "files": []}
-    fake_fulcra.resolve_filepath.side_effect = Exception("nope")
+    fake_fulcra.files.list.return_value = {"folders": [], "files": []}
+    fake_fulcra.files.resolve.side_effect = Exception("nope")
     text = await call("list_files", {"path": "/missing"})
     assert "No folder or file found" in text
-    fake_fulcra.list_files.assert_called_once_with("/missing", fulcra_userid=None)
+    fake_fulcra.files.list.assert_called_once_with("/missing", fulcra_userid=None)
 
 
 async def test_read_file_passes_user_id_to_resolve_and_download(call, fake_fulcra):
     import io
 
-    fake_fulcra.resolve_filepath.return_value = [{"id": "f1"}]
-    fake_fulcra.download_file.return_value = io.BytesIO(b"hello")
+    fake_fulcra.files.resolve.return_value = [{"id": "f1"}]
+    fake_fulcra.files.download.return_value = io.BytesIO(b"hello")
     text = await call("read_file", {"path": "/shared/x.txt", "fulcra_userid": PARTNER})
     assert text.endswith("hello")
-    fake_fulcra.resolve_filepath.assert_called_once_with("/shared/x.txt", fulcra_userid=PARTNER)
-    fake_fulcra.download_file.assert_called_once_with("f1", fulcra_userid=PARTNER)
+    fake_fulcra.files.resolve.assert_called_once_with("/shared/x.txt", fulcra_userid=PARTNER)
+    fake_fulcra.files.download.assert_called_once_with("f1", fulcra_userid=PARTNER)
 
 
 async def test_read_file_not_shared_message(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.side_effect = http_error(403)
+    fake_fulcra.files.resolve.side_effect = http_error(403)
     text = await call("read_file", {"path": "/x", "fulcra_userid": PARTNER})
     assert "has not shared" in text
 
@@ -346,7 +346,7 @@ async def test_include_shared_fans_out_dedupes_and_skips_self(call, fake_fulcra)
     # PARTNER appears twice (a user grant and a group grant on the same data);
     # ME appears as a group grant from the user's own share to a group they joined.
     fake_fulcra.get_fulcra_userid.return_value = ME
-    fake_fulcra.get_shared_datasets.return_value = _incoming(PARTNER, PARTNER, ME, PEER2)
+    fake_fulcra.shares.list_incoming.return_value = _incoming(PARTNER, PARTNER, ME, PEER2)
     own = {"data_types": {"StepCount": 3}, "file_changes": []}
     changed = {"data_types": {}, "file_changes": [{"full_name": "/shared/x.json"}]}
     quiet = {"data_types": {}, "file_changes": []}
@@ -367,7 +367,7 @@ async def test_include_shared_fans_out_dedupes_and_skips_self(call, fake_fulcra)
 
 
 async def test_include_shared_isolates_a_failing_peer(call, fake_fulcra):
-    fake_fulcra.get_shared_datasets.return_value = _incoming(PARTNER, PEER2)
+    fake_fulcra.shares.list_incoming.return_value = _incoming(PARTNER, PEER2)
     changed = {"data_types": {"HeartRate": 1}, "file_changes": []}
 
     def updates(s, e, fulcra_userid=None):
@@ -385,7 +385,7 @@ async def test_include_shared_isolates_a_failing_peer(call, fake_fulcra):
 
 
 async def test_include_shared_with_no_peers(call, fake_fulcra):
-    fake_fulcra.get_shared_datasets.return_value = _incoming()
+    fake_fulcra.shares.list_incoming.return_value = _incoming()
     fake_fulcra.data_updates.return_value = {"data_types": {}, "file_changes": []}
     result = _payload(
         await call("get_data_updates", {"start_time": START, "end_time": END, "include_shared": True})
@@ -405,7 +405,7 @@ async def test_include_shared_and_user_id_are_exclusive(call, fake_fulcra):
 async def test_flag_off_does_not_consult_shares(call, fake_fulcra):
     fake_fulcra.data_updates.return_value = {"data_types": {}, "file_changes": []}
     result = _payload(await call("get_data_updates", {"start_time": START, "end_time": END}))
-    fake_fulcra.get_shared_datasets.assert_not_called()
+    fake_fulcra.shares.list_incoming.assert_not_called()
     assert "shared" not in result
 
 
@@ -426,7 +426,7 @@ async def test_include_shared_does_not_block_the_event_loop(call, fake_fulcra):
         return {"data_types": {}, "file_changes": []}
 
     fake_fulcra.get_fulcra_userid.return_value = ME
-    fake_fulcra.get_shared_datasets.return_value = _incoming(PARTNER, PEER2, "3" * 36, "4" * 36)
+    fake_fulcra.shares.list_incoming.return_value = _incoming(PARTNER, PEER2, "3" * 36, "4" * 36)
     fake_fulcra.data_updates.side_effect = slow_updates
 
     ticks = 0
@@ -453,7 +453,7 @@ async def test_include_shared_does_not_block_the_event_loop(call, fake_fulcra):
 
 async def test_include_shared_caps_peer_count(call, fake_fulcra):
     fake_fulcra.get_fulcra_userid.return_value = ME
-    fake_fulcra.get_shared_datasets.return_value = _incoming(*[f"{i:08d}-0000-4000-8000-000000000000" for i in range(25)])
+    fake_fulcra.shares.list_incoming.return_value = _incoming(*[f"{i:08d}-0000-4000-8000-000000000000" for i in range(25)])
     fake_fulcra.data_updates.return_value = {"data_types": {}, "file_changes": []}
     result = _payload(
         await call("get_data_updates", {"start_time": START, "end_time": END, "include_shared": True})
@@ -467,7 +467,7 @@ async def test_include_shared_caps_peer_count(call, fake_fulcra):
 
 async def test_include_shared_isolates_a_timed_out_peer(call, fake_fulcra):
     fake_fulcra.get_fulcra_userid.return_value = ME
-    fake_fulcra.get_shared_datasets.return_value = _incoming(PARTNER, PEER2)
+    fake_fulcra.shares.list_incoming.return_value = _incoming(PARTNER, PEER2)
 
     def updates(s, e, fulcra_userid=None):
         if fulcra_userid == PARTNER:

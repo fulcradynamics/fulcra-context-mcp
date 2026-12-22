@@ -13,7 +13,7 @@ class EndAPI(API):
         return [dict(e, deprecated=self.deprecated) for e in super().resolve_data_type(channel, fulcra_userid)]
     def delete_datashare(self, share_id):
         self.deleted.append(share_id)
-        self.shares = [s for s in self.shares if s['id'] != share_id]
+        self.datashares = [s for s in self.datashares if s['id'] != share_id]
     def update_data_type(self, base, uuid, body):
         self.updates.append((base, uuid, body)); self.deprecated = body['deprecated']
 
@@ -43,7 +43,7 @@ def test_unverified_archive_reports_partial():
 
 def test_refuses_multiparty_or_wrong_peer_without_writes():
     api = EndAPI()
-    api.shares[0]['permissions'].append(dict(allowed_fulcra_userid='00000000-0000-4000-8000-0000000000aa'))
+    api.datashares[0]['permissions'].append(dict(allowed_fulcra_userid='00000000-0000-4000-8000-0000000000aa'))
     assert end(api)['status'] == 'rejected' and api.deleted == []
     assert end(EndAPI(), peer_userid=OWN)['status'] == 'rejected'
 

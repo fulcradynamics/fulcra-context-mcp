@@ -50,8 +50,8 @@ def backend(monkeypatch):
     state = dict(row=deepcopy(original), original=original, writes=[], calls=[], persist=True, shares=[dict(
         id=MID, datashare_name='connect-agents-with-anyone: Test', share_all_data=False,
         fulcra_data_types=[OUT], permissions=[dict(allowed_fulcra_userid=PEER)])])
-    monkeypatch.setattr(api, 'get_datashares', lambda: state['shares'])
-    monkeypatch.setattr(api, 'v1_catalog_schema', lambda *a: state.get('schema', CHANNEL_FIELDS))
+    monkeypatch.setattr(api.shares, 'list_outgoing', lambda: state['shares'])
+    monkeypatch.setattr(api.catalog, 'schema', lambda *a: state.get('schema', CHANNEL_FIELDS))
     def transport(req):
         assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
         path = req.url.path

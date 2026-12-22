@@ -20,8 +20,8 @@ async def test_creation_timestamp_across_endpoints(fake_fulcra, reverse_order, l
     entry = {'id': identifier, 'api_version': 'v1',
              'categories': ['user_defined'] + (['shared_type'] if shared else []),
              'fulcra_userid': owner, 'metadata': {'created_at': created, 'private': 'omit'}}
-    fake_fulcra.v1_catalog.return_value = [entry]
-    fake_fulcra.v1_catalog_schema.return_value = {'type': 'object', 'properties': {}}
+    fake_fulcra.catalog.list.return_value = [entry]
+    fake_fulcra.catalog.schema.return_value = {'type': 'object', 'properties': {}}
     factories = [create_server, create_openai_server, create_claude_server]
     if reverse_order:
         factories.reverse()
@@ -44,7 +44,7 @@ async def test_creation_timestamp_across_endpoints(fake_fulcra, reverse_order, l
 
 @pytest.mark.parametrize('metadata', [None, {}, {'created_at': None}])
 async def test_missing_creation_timestamp_is_not_invented(fake_fulcra, metadata):
-    fake_fulcra.v1_catalog.return_value = [{'id': 'Event', 'api_version': 'v1', 'metadata': metadata}]
+    fake_fulcra.catalog.list.return_value = [{'id': 'Event', 'api_version': 'v1', 'metadata': metadata}]
     for factory in (create_server, create_openai_server, create_claude_server):
         async with Client(factory()) as client:
             result = await client.call_tool('get_data_catalog', {})
@@ -53,7 +53,7 @@ async def test_missing_creation_timestamp_is_not_invented(fake_fulcra, metadata)
 
 @pytest.mark.parametrize('status', [401, 403, 500])
 async def test_catalog_errors_remain_identical(fake_fulcra, status):
-    fake_fulcra.v1_catalog.side_effect = FulcraAPIError(
+    fake_fulcra.catalog.list.side_effect = FulcraAPIError(
         status, 'test error', url='https://example.invalid/catalog')
     results = []
     for factory in (create_server, create_openai_server, create_claude_server):

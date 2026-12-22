@@ -20,20 +20,20 @@ from test_mentions import LIST_ITEM
 async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requested, negotiated):
     fake = sdk_fake(FulcraAPI)
     fake.get_fulcra_userid.return_value = "synthetic-own"
-    fake.v1_catalog.return_value = [{
+    fake.catalog.list.return_value = [{
         "id": "Event/synthetic", "name": "Connection", "api_version": "v1",
         "description": "connect-agents-with-anyone channel",
         "fulcra_userid": "peer/%2F", "categories": ["shared_type"],
     }]
-    fake.get_datashares.return_value = []
-    fake.v1_catalog_schema.return_value = {'type':'object', **CHANNEL_FIELDS}
-    fake.get_shared_datasets.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
+    fake.shares.list_outgoing.return_value = []
+    fake.catalog.schema.return_value = {'type':'object', **CHANNEL_FIELDS}
+    fake.shares.list_incoming.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
     authorize("mcp_other", upstream="synthetic-other-token")
     other = sdk_fake(FulcraAPI)
     other.get_fulcra_userid.return_value = "synthetic-other"
-    other.v1_catalog.return_value = []
-    other.get_datashares.return_value = []
-    other.get_shared_datasets.return_value = []
+    other.catalog.list.return_value = []
+    other.shares.list_outgoing.return_value = []
+    other.shares.list_incoming.return_value = []
     # Keep the actual get_fulcra_object and HTTP OAuth middleware. No real
     # credentials are loaded and no API object capable of networking is created.
     monkeypatch.setattr(settings, "fulcra_environment", "test")
@@ -95,7 +95,7 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
         assert "error" in await rpc("resources/read", read)
         http.headers["Authorization"] = "Bearer mcp_test"
         assert (await rpc("tools/call", call))["result"]["structuredContent"]["items"] == [item, peer_item]
-        fake.v1_catalog.return_value = []
+        fake.catalog.list.return_value = []
         assert "error" in await rpc("resources/read", read)
         for authorization in ["", "Bearer invalid-token"]:
             for method, params in [("tools/call", call), ("resources/read", read), ("resources/read", direct_read)]:
@@ -104,6 +104,6 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
                 assert response.status_code == 401
 
     assert {c[0] for c in fake.mock_calls} == {
-        "v1_catalog", "v1_catalog_schema", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
     assert {c[0] for c in other.mock_calls} == {
-        "v1_catalog", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}

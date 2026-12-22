@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
-from conftest import records_from
+from conftest import records_from, sdk_namespaces
 from fulcra_mcp import connection
 
 OWN = '00000000-0000-4000-8000-000000000001'
@@ -13,16 +13,17 @@ OUT = 'Event/00000000-0000-4000-8000-000000000004'
 IN = 'Event/00000000-0000-4000-8000-000000000005'
 TARGET = '00000000-0000-4000-8000-000000000006'
 
+@sdk_namespaces
 class API:
     def __init__(self):
         self.rows = []; self.writes = []; self.failure = None
-        self.shares = [dict(id=MID, datashare_name='connect-agents-with-anyone: Test',
+        self.datashares = [dict(id=MID, datashare_name='connect-agents-with-anyone: Test',
                             share_all_data=False, fulcra_data_types=[OUT],
                             permissions=[dict(allowed_fulcra_userid=PEER)])]
         self.target = dict(id=TARGET, sender='peer', kind='message', body='hello',
                            start_time=datetime.now(timezone.utc).isoformat(), topic='test')
     def get_fulcra_userid(self): return OWN
-    def get_datashares(self): return self.shares
+    def get_datashares(self): return self.datashares
     def get_shared_datasets(self):
         return [dict(grant_type='user', sharing_fulcra_userid=PEER,
                      datashare_name='connect-agents-with-anyone: Test', fulcra_data_types=[IN])]
@@ -42,7 +43,7 @@ class API:
 def api(monkeypatch, request):
     value = API()
     if request.param == 'connect-our-agents':
-        value.shares[0]['datashare_name'] = 'connect-our-agents: Test'
+        value.datashares[0]['datashare_name'] = 'connect-our-agents: Test'
         resolve = value.resolve_data_type
         value.resolve_data_type = lambda *a, **kw: [dict(e, description='connect-our-agents channel') for e in resolve(*a, **kw)]
         incoming = value.get_shared_datasets()
@@ -97,7 +98,7 @@ def test_successful_upload_is_not_repeated_while_ingestion_is_pending(api, monke
 
 
 def test_broad_grant_does_not_block_connection(api):
-    api.shares.append(dict(id=TARGET, share_all_data=True, fulcra_data_types=[], permissions=[]))
+    api.datashares.append(dict(id=TARGET, share_all_data=True, fulcra_data_types=[], permissions=[]))
     assert send(api)['status'] == 'posted'
     assert len(api.writes) == 1
 

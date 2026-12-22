@@ -17,7 +17,7 @@ def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, st
     def write(*args, **kwargs):
         writes.append(args)
         if stop == 'revoked':
-            api.shares = []
+            api.datashares = []
         elif stop == 'account':
             api.get_fulcra_userid = lambda: PEER
         else:

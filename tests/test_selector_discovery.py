@@ -58,5 +58,5 @@ def test_non_event_grants_do_not_block_discovery(selectors, valid):
 @pytest.mark.parametrize('selectors', [[], ['file:/a'], ['filehistory:/a']])
 def test_raw_private_checker_accepts_non_event_grants(selectors):
     api = Mock()
-    api.get_datashares.return_value = [dict(share_all_data=False, fulcra_data_types=selectors)]
+    api.shares.list_outgoing.return_value = [dict(share_all_data=False, fulcra_data_types=selectors)]
     _check_state_shares(api, {'id': TYPE})

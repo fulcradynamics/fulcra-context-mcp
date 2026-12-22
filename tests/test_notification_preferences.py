@@ -7,8 +7,8 @@ from fulcra_mcp import contact_preferences as policy
 
 async def test_notification_labels_group_and_new_contact_defaults(fake_fulcra):
     fake_fulcra.get_fulcra_userid.return_value = '00000000-0000-4000-8000-000000000001'
-    fake_fulcra.v1_catalog.return_value = []
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.catalog.list.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
     async with Client(mcp) as client:
         result = (await client.call_tool('get_fulcra_settings', {})).structured_content
     for key in ['attention_new_unmatched_contact', 'attention_new_matched_contact']:

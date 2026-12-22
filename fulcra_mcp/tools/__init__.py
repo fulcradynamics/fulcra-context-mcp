@@ -329,7 +329,7 @@ def create_data_type(
                 return f"default_value {default_value!r} is not a valid number."
 
     try:
-        ann = fulcra.create_annotation(
+        ann = fulcra.data_types.create_annotation(
             annotation_type=base_type,
             name=name,
             description=description,
@@ -373,7 +373,7 @@ def update_data_type(
     if base is None or data_type != f'{base}/{type_id}':
         return dict(status='rejected', verified=False, reason='Use the exact canonical catalog ID.')
     def read_owned():
-        rows = api.v1_catalog(data_type=data_type, fulcra_userid=own)
+        rows = api.catalog.list(data_type=data_type, fulcra_userid=own)
         if not isinstance(rows, list) or len(rows) != 1:
             raise ValueError('Missing or ambiguous owned type.')
         entry = rows[0]
@@ -394,7 +394,7 @@ def update_data_type(
     except Exception:
         return dict(status='rejected', verified=False, reason='Owned metadata or expected description could not be verified.')
     try:
-        api.update_data_type(base, type_id, changes)
+        api.data_types.update(base, type_id, changes)
         after = read_owned()
         # Ignore server-maintained timestamps; compare all metadata and schema.
         preserved = ('id', 'fulcra_userid', 'api_version', 'name', 'description',
@@ -464,7 +464,7 @@ def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -
                peer_userid=peer_userid, archive=archive)
 
 def _own_legacy_outbox(fulcra, data_type: str, own: str) -> dict:
-    entries = fulcra.resolve_data_type(data_type, fulcra_userid=own)
+    entries = fulcra.catalog.resolve(data_type, fulcra_userid=own)
     if len(entries) != 1:
         raise ValueError("Missing or ambiguous own legacy outbox catalog entry")
     entry = entries[0]
@@ -530,7 +530,7 @@ def set_contact_identifier(data_type: str, identifier: str) -> str:
             description = write_contact_identifier(original.get('description'), identifier)
             changed = description != original.get('description')
             if changed:
-                fulcra.update_data_type('Event', type_id, {'description': description})
+                fulcra.data_types.update('Event', type_id, {'description': description})
             current = channel_entry(fulcra, own, data_type)
             if current.get('description') != description:
                 raise ValueError('Channel description readback mismatch')
@@ -596,7 +596,7 @@ def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason
         description = write_status(original.get('description'), assessment)
         if api.get_fulcra_userid() != own:
             raise ValueError('Authenticated account changed.')
-        api.update_data_type('Event', data_type.split('/')[1], {'description': description})
+        api.data_types.update('Event', data_type.split('/')[1], {'description': description})
         current = connection._authorize(api, own, peer_userid, data_type)
         # Catalog update timestamps may legitimately change. The SDK PUT sends
         # only description; verify target content plus stable type metadata.
@@ -660,7 +660,7 @@ def archive_data_type(data_type: str) -> str:
         if v1_base:
             fulcra.data_types.archive(v1_base, type_uuid)
         else:
-            fulcra.delete_annotation(type_uuid)
+            fulcra.data_types.delete_annotation(type_uuid)
     except FulcraAPIError as e:
         # The server responds 403 for IDs that don't exist or belong to another user.
         if e.status_code in (403, 404):
@@ -692,7 +692,7 @@ def restore_data_type(data_type: str) -> str:
                 fulcra.data_types.restore(v1_base, type_uuid)
             )
         else:
-            restored = fulcra.restore_annotation(type_uuid)
+            restored = fulcra.data_types.restore_annotation(type_uuid)
     except FulcraAPIError as e:
         # The server responds 403 for IDs that don't exist or belong to another user.
         if e.status_code in (403, 404):
@@ -781,7 +781,7 @@ def record_data(
             )
 
     try:
-        entries = fulcra.v1_catalog(data_type=data_type)
+        entries = fulcra.catalog.list(data_type=data_type)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return f"No data type found with ID {data_type!r}. Use get_data_catalog to list available types."
@@ -848,7 +848,7 @@ def record_data(
         record["recorded_at"] = start_time.isoformat()
 
     # Send an error if the user tries to record a field that's not in the schema
-    schema = fulcra.v1_catalog_schema(target_type, api_version)
+    schema = fulcra.catalog.schema(target_type, api_version)
     declared = schema.get("properties") if isinstance(schema, dict) else None
     if isinstance(declared, dict):
         if unknown := sorted(k for k in record if k not in declared):
@@ -867,11 +867,11 @@ def record_data(
 
     if tags:
         try:
-            record["tags"] = [t["id"] for t in fulcra.create_tags(tags)]
+            record["tags"] = [t["id"] for t in fulcra.tags.create_many(tags)]
         except FulcraAPIError as e:
             return f"Could not resolve tags (HTTP {e.status_code})."
 
-    validation_errors = fulcra.validate_records(target_type, [record], api_version)
+    validation_errors = fulcra.records.validate(target_type, [record], api_version)
     if validation_errors:
         # every error for the one record, most relevant first
         error_msg = "; ".join(dict.fromkeys(msg for _, msg, _ in validation_errors))
@@ -883,7 +883,7 @@ def record_data(
     if delivery is None:
         delivery = "immediate" if is_v1 else "batch"
     delivery_options = {"delivery": "immediate"} if delivery == "immediate" else {}
-    resp = fulcra.record_data_type(target_type, [record], api_version, **delivery_options)
+    resp = fulcra.records.upload(target_type, [record], api_version, **delivery_options)
     with_id = f" with id {record['id']}" if "id" in record else ""
     return (
         f"Recorded 1 {data_type} record{with_id} (upload ID {resp.get('upload_id')}): "
@@ -925,7 +925,7 @@ def delete_records(data_type: str, record_ids: list[str]) -> str:
 
     fulcra = get_fulcra_object()
     try:
-        entries = fulcra.v1_catalog(data_type=data_type)
+        entries = fulcra.catalog.list(data_type=data_type)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return f"No data type found with ID {data_type!r}. Use get_data_catalog to list available types."
@@ -945,11 +945,11 @@ def delete_records(data_type: str, record_ids: list[str]) -> str:
     # and its base type, as the CLI's `fulcra delete` sends.
     base_type = entry["id"].partition("/")[0]
     deletions = [{"record_id": record_id, "data_type": base_type} for record_id in ids]
-    validation_errors = fulcra.validate_records("DeletedRecord", deletions, "v1")
+    validation_errors = fulcra.records.validate("DeletedRecord", deletions, "v1")
     if validation_errors:
         error_msg = "; ".join(dict.fromkeys(msg for _, msg, _ in validation_errors))
         return f"Could not delete from {data_type}: {error_msg}."
-    resp = fulcra.record_data_type("DeletedRecord", deletions, "v1")
+    resp = fulcra.records.upload("DeletedRecord", deletions, "v1")
     noun = "record" if len(ids) == 1 else "records"
     return (
         f"Deleting {len(ids)} {noun} from {data_type} (upload ID {resp.get('upload_id')}). "
@@ -1093,7 +1093,7 @@ def send_agent_message(
             # The SDK uses names as discovery hints. Exact channel routing uses
             # current narrow grants; send() rechecks their untouched audience.
             shares = [dict(s, datashare_name=connections.SHARE_NAME_PREFIX)
-                      for s in fulcra.get_datashares()
+                      for s in fulcra.shares.list_outgoing()
                       if not s.get('share_all_data') and len(s.get('fulcra_data_types') or []) == 1
                       and re.fullmatch('Event/' + UUID_PATTERN, s['fulcra_data_types'][0])]
             channel, people = connections.resolve_connection(shares, connection)
@@ -1321,7 +1321,7 @@ def get_data_catalog(
     fulcra = get_fulcra_object()
     owner = f" for user {fulcra_userid}" if fulcra_userid else ""
     try:
-        catalog = fulcra.v1_catalog(
+        catalog = fulcra.catalog.list(
             data_type=data_type, category=category, fulcra_userid=fulcra_userid
         )
     except FulcraAPIError as e:
@@ -1348,7 +1348,7 @@ def get_data_catalog(
         # return the entry rather than failing the whole call.
         if data_type and len(catalog) == 1 and _is_user_defined_v1(entry):
             try:
-                schema = fulcra.v1_catalog_schema(
+                schema = fulcra.catalog.schema(
                     entry["id"], "v1", fulcra_userid=entry.get("fulcra_userid")
                 )
             except FulcraAPIError as e:
@@ -1510,7 +1510,7 @@ def get_records(
     # then let the SDK pick the right endpoint for each. Endpoint dispatch lives
     # in fulcra_api.records so the CLI and this server can't drift apart.
     try:
-        catalog_entries = fulcra.resolve_data_type(
+        catalog_entries = fulcra.catalog.resolve(
             data_type, fulcra_userid=fulcra_userid
         )
     except ValueError:
@@ -1557,7 +1557,7 @@ def _collect_updates(
     # incoming group grant from themselves; that is not a peer.
     own = _own_userid(fulcra)
     peers: dict[str, str | None] = {}
-    for grant in fulcra.get_shared_datasets():
+    for grant in fulcra.shares.list_incoming():
         if grant.get("grant_type") == "self":
             continue
         uid = grant.get("sharing_fulcra_userid")
@@ -1687,7 +1687,7 @@ def _own_time_zone(fulcra) -> str:
     """The time zone in the user's Fulcra preferences, so daily totals follow
     their days rather than UTC's; UTC if none is set or it can't be read."""
     try:
-        preferences = fulcra.get_user_info().get("preferences") or {}
+        preferences = fulcra.user.info().get("preferences") or {}
     except Exception:
         logger.warning("user_time_zone_unavailable", exc_info=True)
         return "UTC"
@@ -1967,7 +1967,7 @@ def list_files(
     path = _file_path(path)
     if include_versions:
         try:
-            versions = fulcra.resolve_filepath(
+            versions = fulcra.files.resolve(
                 path, all_versions=True, fulcra_userid=fulcra_userid
             )
         except Exception:
@@ -1987,7 +1987,7 @@ def list_files(
 def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> dict | str:
     """Browse folders or resolve an exact file using metadata only."""
     try:
-        listing = fulcra.list_files(path, fulcra_userid=fulcra_userid)
+        listing = fulcra.files.list(path, fulcra_userid=fulcra_userid)
     except FulcraAPIError as e:
         # A single shared file is not a listable folder; fall through to
         # resolving `path` as a file before concluding nothing is shared.
@@ -2006,7 +2006,7 @@ def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> d
         try:
             result["files"] = [
                 _slim_file(f)
-                for f in fulcra.resolve_filepath(path, fulcra_userid=fulcra_userid)
+                for f in fulcra.files.resolve(path, fulcra_userid=fulcra_userid)
             ]
         except Exception:
             if fulcra_userid:
@@ -2053,7 +2053,7 @@ def read_file(
     fulcra = get_fulcra_object()
     path = _file_path(path)
     try:
-        file_record = fulcra.resolve_filepath(path, fulcra_userid=fulcra_userid)[0]
+        file_record = fulcra.files.resolve(path, fulcra_userid=fulcra_userid)[0]
     except Exception:
         if fulcra_userid:
             return _not_shared_message(path, fulcra_userid)
@@ -2078,7 +2078,7 @@ def read_file(
                 f"(the most is {MAX_SPREADSHEET_FILE_BYTES}). {link_hint}"
             )
         # Closing releases the connection: the download is read as it arrives.
-        with fulcra.download_file(file_record["id"], fulcra_userid=fulcra_userid) as response:
+        with fulcra.files.download(file_record["id"], fulcra_userid=fulcra_userid) as response:
             data = response.read(MAX_SPREADSHEET_FILE_BYTES + 1)
         if len(data) > MAX_SPREADSHEET_FILE_BYTES:
             return (
@@ -2093,7 +2093,7 @@ def read_file(
     # Read only as much as can be returned, plus a little to tell whether
     # there's more and to complete a character cut off at the end.
     # Closing drops the rest of the file unread.
-    with fulcra.download_file(file_record["id"], fulcra_userid=fulcra_userid) as response:
+    with fulcra.files.download(file_record["id"], fulcra_userid=fulcra_userid) as response:
         data = response.read(max_bytes + 4)
     more = len(data) > max_bytes or (size is not None and size > len(data))
     head = data[:max_bytes]
@@ -2226,7 +2226,7 @@ def write_file(
     else:
         data = content.encode("utf-8")
         content_type = content_type or guess_content_type(path, "text/plain")
-    result = fulcra.upload_file(data, content_type, len(data), path)
+    result = fulcra.files.upload(data, content_type, len(data), path)
     return f"Wrote {path}: " + json.dumps(_slim_file(result.get("file", result)))
 
 
@@ -2245,10 +2245,10 @@ def delete_file(path: str) -> str:
     fulcra = get_fulcra_object()
     path = _file_path(path)
     try:
-        file_record = fulcra.resolve_filepath(path)[0]
+        file_record = fulcra.files.resolve(path)[0]
     except Exception:
         return f"No file found at {path!r}. Use list_files to see available files."
-    fulcra.delete_file(file_record["id"])
+    fulcra.files.delete(file_record["id"])
     return f"Deleted {path} (version {file_record['id']})."
 
 
@@ -2265,7 +2265,7 @@ def restore_file(version_id: str) -> str:
     """
     fulcra = get_fulcra_object()
     try:
-        file_version = fulcra.get_file_by_version(version_id)
+        file_version = fulcra.files.get_version(version_id)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return (
@@ -2273,7 +2273,7 @@ def restore_file(version_id: str) -> str:
                 "with include_versions=true to find version IDs."
             )
         raise
-    restored = fulcra.restore_file(file_version["id"])
+    restored = fulcra.files.restore(file_version["id"])
     full_path = _file_path(file_version["path"], file_version["name"])
     return f"Restored {full_path}: " + json.dumps(_slim_file(restored))
 
@@ -2387,7 +2387,7 @@ def _data_type_not_shared_message(
     if not fulcra_userid or fulcra_userid == _own_userid(fulcra):
         return None
     try:
-        grants = fulcra.get_shared_datasets()
+        grants = fulcra.shares.list_incoming()
     except Exception:
         return None
     theirs = [
@@ -2576,7 +2576,7 @@ def create_share(
     if time_start and time_end and (err := _range_error(time_start, time_end)):
         return err
     fulcra = get_fulcra_object()
-    result = fulcra.create_datashare(
+    result = fulcra.shares.create(
         datashare_name=name,
         fulcra_data_types=types,
         allowed_user_ids=with_user_ids or None,
@@ -2611,12 +2611,12 @@ def list_shares(direction: Literal["outgoing", "incoming", "both"] = "both") -> 
     if own := _own_userid(fulcra):
         result["own_fulcra_userid"] = own
     if direction in ("outgoing", "both"):
-        result["outgoing"] = [_slim_share(s) for s in fulcra.get_datashares()]
+        result["outgoing"] = [_slim_share(s) for s in fulcra.shares.list_outgoing()]
     if direction in ("incoming", "both"):
         # The "self" grant only says the user can read their own data.
         result["incoming"] = [
             _slim_share(s)
-            for s in fulcra.get_shared_datasets()
+            for s in fulcra.shares.list_incoming()
             if s.get("grant_type") != "self"
         ]
     return "Shares: " + json.dumps(result)
@@ -2640,21 +2640,21 @@ def delete_share(share_id: str) -> str:
     mine = next(
         (
             s
-            for s in fulcra.get_datashares()
+            for s in fulcra.shares.list_outgoing()
             if str(s.get("datashare_id") or "").lower() == wanted
         ),
         None,
     )
     if mine is not None:
         try:
-            fulcra.delete_datashare(mine["datashare_id"])
+            fulcra.shares.delete(mine["datashare_id"])
         except FulcraAPIError as e:
             if e.status_code in (403, 404):
                 return f"Share {share_id!r} is already gone. list_shares lists the current ones."
             raise
         return f"Deleted share {mine['datashare_id']}; its recipients no longer have access."
 
-    incoming = [g for g in fulcra.get_shared_datasets() if g.get("grant_type") != "self"]
+    incoming = [g for g in fulcra.shares.list_incoming() if g.get("grant_type") != "self"]
     grant = next(
         (g for g in incoming if str(g.get("grant_id") or "").lower() == wanted), None
     )
@@ -2675,7 +2675,7 @@ def delete_share(share_id: str) -> str:
         )
     if grant.get("grant_type") != "user":
         return f"{share_id!r} isn't a share from another user, so there's nothing to give up."
-    fulcra.delete_dataset_permission(grant["grant_id"])
+    fulcra.shares.leave(grant["grant_id"])
     who = grant.get("sharing_fulcra_user_name") or grant.get("sharing_fulcra_userid")
     return (
         f"Gave up the share {grant.get('datashare_name')!r} from {who}; this user no longer "
@@ -2741,13 +2741,13 @@ def get_groups(group_id: str | None = None, subscribed_only: bool = False) -> st
     fulcra = get_fulcra_object()
     if group_id is not None:
         try:
-            group = fulcra.get_group(group_id)
+            group = fulcra.groups.get(group_id)
         except FulcraAPIError as e:
             if msg := _group_http_error(e, group_id):
                 return msg
             raise
         return f"Group {group_id}: " + json.dumps(group)
-    groups = fulcra.get_groups(subscribed_only=subscribed_only)
+    groups = fulcra.groups.list(subscribed_only=subscribed_only)
     label = "Groups the user has joined" if subscribed_only else "Public and owned groups"
     return f"{label} ({len(groups)}): " + json.dumps([_slim_group(g) for g in groups])
 
@@ -2767,7 +2767,7 @@ def join_group(group_id: str) -> str:
     """
     fulcra = get_fulcra_object()
     try:
-        membership = fulcra.join_group(group_id)
+        membership = fulcra.groups.join(group_id)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return f"No group found with ID {group_id!r}. Use get_groups to list groups."
@@ -2792,7 +2792,7 @@ def leave_group(group_id: str, delete: bool = False) -> str:
     fulcra = get_fulcra_object()
     if delete:
         try:
-            fulcra.delete_group(group_id)
+            fulcra.groups.delete(group_id)
         except FulcraAPIError as e:
             if msg := _group_http_error(e, group_id):
                 return msg
@@ -2805,7 +2805,7 @@ def leave_group(group_id: str, delete: bool = False) -> str:
         return f"Deleted group {group_id}; its members no longer belong to it."
     try:
         # The server also returns success when the user was not a member.
-        fulcra.leave_group(group_id)
+        fulcra.groups.leave(group_id)
     except FulcraAPIError as e:
         if msg := _group_http_error(e, group_id):
             return msg
@@ -2852,7 +2852,7 @@ def create_group(
         return "time_start/time_end only apply to groups that collect data_types."
     fulcra = get_fulcra_object()
     if data_types:
-        valid_ids = {e["id"] for e in fulcra.v1_catalog()}
+        valid_ids = {e["id"] for e in fulcra.catalog.list()}
         invalid = [
             dt for dt in data_types
             if dt not in valid_ids and dt not in GROUP_EXTRA_DATA_TYPES
@@ -2863,7 +2863,7 @@ def create_group(
                 + ", ".join(repr(dt) for dt in invalid)
                 + '. Use IDs from get_data_catalog (or "apple_workouts").'
             )
-    group = fulcra.create_group(
+    group = fulcra.groups.create(
         title=title,
         responsible_entity=responsible_entity,
         description=description,
@@ -2886,7 +2886,7 @@ def get_user_info() -> str:
     Returns user references such as time zone, calendar ids, and other metadata.
     """
     fulcra = get_fulcra_object()
-    user_info = fulcra.get_user_info()
+    user_info = fulcra.user.info()
     user_info = {k: v for k, v in user_info.items() if k not in USER_INFO_HIDDEN_FIELDS}
     return "User information: " + json.dumps(user_info)
 

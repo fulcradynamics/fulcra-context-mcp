@@ -63,13 +63,13 @@ async def test_century_windows_real_sdk_and_lossless_rows(call, monkeypatch):
 async def test_split_cap_boundary_identity_and_earliest_ties(call, fake_fulcra, monkeypatch, conflict, tie):
     # Test the generic projection at each step, including its truncation signal.
     monkeypatch.setattr(tools, 'MAX_RECORDS', 2)
-    fake_fulcra.resolve_data_type.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
+    fake_fulcra.catalog.resolve.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
     first = dict(id='a', kind='message', topic='handshake ' + 'a'*32,
                  start_time='2000-01-01T00:00:01Z')
     later = dict(id='b', kind='message', start_time='2000-01-01T00:00:01Z' if tie else '2000-01-01T00:00:02Z')
     boundary = {**first, **({'topic': 'conflicting'} if conflict else {})}
     use_sdk_through(fake_fulcra)
-    fake_fulcra.fulcra_v1_records.side_effect = ['\n'.join(json.dumps(r) for r in rows)
+    fake_fulcra.records.query.side_effect = ['\n'.join(json.dumps(r) for r in rows)
         for rows in ([first, later, boundary], [first], [boundary, later])]
     async def read(start, end):
         text = await call('get_records', dict(data_type=TYPE, fulcra_userid=PEER,
@@ -90,9 +90,9 @@ async def test_split_cap_boundary_identity_and_earliest_ties(call, fake_fulcra, 
 
 async def test_one_second_cap_remains_explicitly_incomplete(call, fake_fulcra, monkeypatch):
     monkeypatch.setattr(tools, 'MAX_RECORDS', 2)
-    fake_fulcra.resolve_data_type.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
+    fake_fulcra.catalog.resolve.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
     use_sdk_through(fake_fulcra)
-    fake_fulcra.fulcra_v1_records.return_value = '\n'.join(json.dumps(dict(id=str(i), start_time='2000-01-01T00:00:00.5Z')) for i in range(3))
+    fake_fulcra.records.query.return_value = '\n'.join(json.dumps(dict(id=str(i), start_time='2000-01-01T00:00:00.5Z')) for i in range(3))
     text = await call('get_records', dict(data_type=TYPE, fulcra_userid=PEER,
         start_time='2000-01-01T00:00:00Z', end_time='2000-01-01T00:00:01Z'))
     assert 'showing the first 2 of 3' in text  # cannot split further at whole seconds

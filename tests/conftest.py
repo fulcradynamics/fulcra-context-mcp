@@ -1,3 +1,4 @@
+import functools
 import inspect
 import os
 import sys
@@ -150,9 +151,10 @@ def sdk_fake(cls):
     for name in dir(cls):
         attr = inspect.getattr_static(cls, name, None)
         if isinstance(attr, operation):
-            setattr(fake, name, _operation_stub(name, attr))
+            fake.attach_mock(_operation_stub(name, attr), name)
     for name, namespace in _sdk_namespaces(cls).items():
-        setattr(fake, name, sdk_fake(namespace))
+        # attached, so its calls show in fake.mock_calls (as "records.get"...)
+        fake.attach_mock(sdk_fake(namespace), name)
     return fake
 
 
@@ -301,27 +303,73 @@ def sdk_backed_by(backend) -> FulcraAPI:
     return real_sdk(handle)
 
 
+# fulcra-api's client methods by namespace, and the flat names they had
+# before 0.2: ``catalog.resolve`` was ``resolve_data_type``, and so on.
+SDK_FLAT_NAMES = {
+    'catalog': {'list': 'v1_catalog', 'resolve': 'resolve_data_type', 'schema': 'v1_catalog_schema'},
+    'data_types': {'create_annotation': 'create_annotation', 'delete_annotation': 'delete_annotation', 'restore_annotation': 'restore_annotation', 'update': 'update_data_type'},
+    'files': {'delete': 'delete_file', 'download': 'download_file', 'get_version': 'get_file_by_version', 'list': 'list_files', 'resolve': 'resolve_filepath', 'restore': 'restore_file', 'upload': 'upload_file'},
+    'groups': {'create': 'create_group', 'delete': 'delete_group', 'get': 'get_group', 'join': 'join_group', 'leave': 'leave_group', 'list': 'get_groups'},
+    'records': {'query': 'fulcra_v1_records', 'upload': 'record_data_type', 'validate': 'validate_records'},
+    'shares': {'create': 'create_datashare', 'delete': 'delete_datashare', 'leave': 'delete_dataset_permission', 'list_incoming': 'get_shared_datasets', 'list_outgoing': 'get_datashares'},
+    'tags': {'create_many': 'create_tags'},
+    'user': {'info': 'get_user_info'},
+}
+
+
+class _Namespace:
+    """One of a hand-written fake's namespaces: ``fake.catalog.resolve``
+    is ``fake.resolve_data_type``, looked up when called (so a test can
+    replace the fake's method), plus any ``extra`` methods."""
+
+    def __init__(self, client, names: dict, extra: dict):
+        self._client, self._names, self._extra = client, names, extra
+
+    def __getattr__(self, name):
+        if name in self._extra:
+            return functools.partial(self._extra[name], self._client)
+        if name in self._names:
+            return getattr(self._client, self._names[name])
+        raise AttributeError(f"{type(self._client).__name__} fakes no {name}")
+
+
+class _NamespaceOf:
+    def __init__(self, names: dict, extra: dict):
+        self.names, self.extra = names, extra
+
+    def __get__(self, client, owner=None):
+        return self if client is None else _Namespace(client, self.names, self.extra)
+
+
+def sdk_namespaces(cls):
+    """Class decorator for a hand-written fake client written with
+    fulcra-api's old flat method names (``resolve_data_type``...): gives it
+    the namespaces the code calls (``fake.catalog.resolve``), each method
+    forwarding to the fake's flat one. A namespace isn't added if the class
+    defines the name itself."""
+    for space, names in SDK_FLAT_NAMES.items():
+        if space not in vars(cls):
+            setattr(cls, space, _NamespaceOf(names, {}))
+    return cls
+
+
 def records_from(read):
     """A ``records`` namespace for a hand-written fake client, as a class
     attribute: ``client.records.get(entry, start, end, ...)`` returns
-    ``read(client, entry, start, end, ...)``."""
-    import types
-
-    return property(lambda client: types.SimpleNamespace(
-        get=lambda entry, *args, **kwargs: read(client, entry, *args, **kwargs)
-    ))
+    ``read(client, entry, start, end, ...)``; its other methods forward to the
+    fake's flat ones, as with ``sdk_namespaces``."""
+    return _NamespaceOf(SDK_FLAT_NAMES["records"], {"get": read})
 
 
 def validate_for_real(fake) -> None:
     """Have ``fake`` (a ``fake_fulcra``) validate records with fulcra-api's
-    own validation, against the schema in ``fake.v1_catalog_schema``."""
+    own validation, against the schema in ``fake.catalog.schema``."""
 
     def schema_server(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET" and request.url.path.endswith("/schema"), request.url
-        return httpx.Response(200, json=fake.v1_catalog_schema.return_value)
+        return httpx.Response(200, json=fake.catalog.schema.return_value)
 
     sdk = real_sdk(schema_server)
-    fake.validate_records.side_effect = sdk.records.validate
     fake.records.validate.side_effect = sdk.records.validate
 
 
@@ -330,7 +378,7 @@ def sdk_through(fake) -> FulcraAPI:
     methods, for fakes written against them (as fulcra-api's helpers called
     them before 0.2): creating a v1 data type calls
     ``fake.create_data_type(base, body)`` and reading v1 records calls
-    ``fake.fulcra_v1_records(query, fulcra_userid=owner)``. The SDK's own
+    ``fake.records.query(query, owner)``. The SDK's own
     request building and validation still run.
 
     Give a fake the namespaces with ``use_sdk_through``."""
@@ -342,7 +390,7 @@ def sdk_through(fake) -> FulcraAPI:
             base = path.removeprefix("/input/v1/data_type/")
             return httpx.Response(200, json=fake.create_data_type(base, json.loads(request.content)))
         if request.method == "GET" and path == "/data/v1/records":
-            answer = fake.fulcra_v1_records(params["q"], fulcra_userid=params.get("fulcra_userid"))
+            answer = fake.records.query(params["q"], params.get("fulcra_userid"))
             return httpx.Response(200, content=answer.encode() if isinstance(answer, str) else answer)
         raise AssertionError(f"sdk_through has no fake for {request.method} {path}")
 
@@ -355,14 +403,16 @@ def sdk_through(fake) -> FulcraAPI:
 def use_sdk_through(fake, *, records: bool = True) -> None:
     """Route ``fake``'s ``data_types.create`` (and ``records.get``, unless
     ``records`` is false) through ``sdk_through(fake)``. A ``fake_fulcra``
-    keeps its namespace mocks, so calls can still be checked; any other fake
-    gets the real namespaces."""
+    keeps its namespace mocks, so calls can still be checked; a hand-written
+    fake keeps its other methods (see ``sdk_namespaces``)."""
     sdk = sdk_through(fake)
     if isinstance(getattr(fake, "data_types", None), unittest.mock.NonCallableMock):
         fake.data_types.create.side_effect = sdk.data_types.create
         if records:
             fake.records.get.side_effect = sdk.records.get
     else:
-        fake.data_types = sdk.data_types
+        fake.data_types = _Namespace(fake, SDK_FLAT_NAMES["data_types"], {
+            "create": lambda client, *args, **kwargs: sdk.data_types.create(*args, **kwargs)})
         if records:
-            fake.records = sdk.records
+            fake.records = _Namespace(fake, SDK_FLAT_NAMES["records"], {
+                "get": lambda client, *args, **kwargs: sdk.records.get(*args, **kwargs)})

@@ -8,10 +8,10 @@ OTHER = '00000000-0000-4000-8000-000000000007'
 
 
 def add_member(api):
-    share = deepcopy(api.shares[0])
+    share = deepcopy(api.datashares[0])
     share['id'] = TARGET
     share['permissions'] = [{'allowed_fulcra_userid': OTHER}]
-    api.shares.append(share)
+    api.datashares.append(share)
 
 
 def test_exact_expected_audience_and_readback(api):
@@ -33,7 +33,7 @@ def test_audience_mismatch_never_writes(api, audience):
 def test_revocation_before_write_stops_send(api):
     add_member(api)
     def validate(*args):
-        api.shares.pop()
+        api.datashares.pop()
         return []
     api.validate_records = validate
     assert send(api, expected_peer_userids=[PEER, OTHER])['status'] == 'rejected'
@@ -62,12 +62,12 @@ def test_canonical_send_selects_audience_without_proving_target_owner(api, monke
 
 
 def test_duplicate_exact_grants_preserve_audience(api):
-    api.shares.append(deepcopy(api.shares[0]))
+    api.datashares.append(deepcopy(api.datashares[0]))
     assert send(api)['status'] == 'posted'
 
 
 def test_single_multi_user_grant(api):
-    api.shares[0]['permissions'].append({'allowed_fulcra_userid': OTHER})
+    api.datashares[0]['permissions'].append({'allowed_fulcra_userid': OTHER})
     assert send(api, expected_peer_userids=[PEER, OTHER])['status'] == 'posted'
 
 
@@ -75,6 +75,6 @@ def test_single_multi_user_grant(api):
     dict(file_paths=['/']), dict(fulcra_data_types=['Event/*'])])
 def test_multiparty_unsafe_covering_grant(api, change):
     add_member(api)
-    api.shares[-1].update(change)
+    api.datashares[-1].update(change)
     assert send(api, expected_peer_userids=[PEER, OTHER])['status'] == 'rejected'
     assert not api.writes

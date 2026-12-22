@@ -14,7 +14,7 @@ from test_stateless import mcp_client
 
 
 async def test_a_tool_call_logs_name_endpoint_timing_and_size(fake_fulcra):
-    fake_fulcra.get_user_info.return_value = {"timezone": "America/New_York"}
+    fake_fulcra.user.info.return_value = {"timezone": "America/New_York"}
     with capture_logs() as logs:
         async with Client(mcp) as client:
             await client.call_tool("get_user_info", {})
@@ -81,7 +81,7 @@ async def test_an_unexpected_exception_logs_a_failure_naming_the_original_error(
 async def test_a_hosted_tool_call_logs_the_fulcra_user(tmp_path, monkeypatch, authorize, fake_fulcra):
     """Through the real HTTP auth: the user is the Fulcra user id claim in
     their access token, not the Auth0 subject."""
-    fake_fulcra.get_user_info.return_value = {}
+    fake_fulcra.user.info.return_value = {}
     monkeypatch.setattr(settings, "fulcra_environment", "hosted")
     monkeypatch.setattr(credentials, "_hosted_api", lambda access_token, expires_at: fake_fulcra)
     authorize("mcp_user", fulcra_userid="fulcra-user-1")
