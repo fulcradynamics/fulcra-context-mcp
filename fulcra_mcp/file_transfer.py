@@ -316,7 +316,8 @@ def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
             f"{path} is {size} bytes, too large to read in one message (the most "
             f"is {MAX_RESOURCE_BYTES}). read_file with as_link=true gives a link to it."
         )
-    data = fulcra.download_file(record["id"], fulcra_userid=fulcra_userid).read()
+    with fulcra.download_file(record["id"], fulcra_userid=fulcra_userid) as response:
+        data = response.read()
     mime_type = guess_content_type(record.get("name") or path)
     if _is_text_type(mime_type):
         try:
@@ -679,8 +680,10 @@ def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None
         folder = Path.home() / "Downloads"
         folder.mkdir(parents=True, exist_ok=True)
         target = _unique_local_path(folder, name)
-        response = fulcra.download_file(record["id"], fulcra_userid=fulcra_userid)
-        with target.open("wb") as out:
+        with (
+            fulcra.download_file(record["id"], fulcra_userid=fulcra_userid) as response,
+            target.open("wb") as out,
+        ):
             while chunk := response.read(1024 * 1024):
                 out.write(chunk)
         return {

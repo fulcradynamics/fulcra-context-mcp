@@ -8,6 +8,7 @@ import json
 import threading
 import time
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
@@ -375,6 +376,54 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
     assert "attachment" in response.headers["content-disposition"]
     assert "filename*=UTF-8''Q3%20r%C3%A9sum%C3%A9.xlsx" in response.headers["content-disposition"]
     assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert upstream.closed
+
+
+class _Download(io.RawIOBase):
+    """A download that never ends, as one still arriving would look."""
+
+    headers = {}
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        buffer[:] = b"x" * len(buffer)
+        return len(buffer)
+
+
+@pytest.mark.parametrize("spec_version", ["2.4", "2.0"])
+async def test_the_download_route_closes_the_download_when_the_browser_leaves(spec_version):
+    """A download holds its connection until closed, and Starlette closes
+    neither the body nor runs a background task after a disconnect."""
+    from fulcra_mcp.http_server.routes import _UpstreamFileResponse
+
+    upstream = _Download()
+    body_parts = 0
+    disconnected = anyio.Event()
+
+    async def send(message):
+        nonlocal body_parts
+        if message["type"] == "http.response.body":
+            body_parts += 1
+            if body_parts == 2:
+                if spec_version == "2.4":
+                    raise OSError("connection reset")  # how ASGI 2.4 servers report it
+                disconnected.set()
+                await anyio.sleep_forever()
+
+    async def receive():
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    scope = {"type": "http", "asgi": {"spec_version": spec_version}}
+    with anyio.fail_after(5):
+        try:
+            await _UpstreamFileResponse(upstream, media_type="text/plain")(scope, receive, send)
+        except Exception:
+            pass  # Starlette's ClientDisconnect, on 2.4
+    assert body_parts == 2
+    assert upstream.closed
 
 
 def test_an_expired_link_says_so(fake_fulcra):

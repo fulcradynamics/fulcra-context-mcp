@@ -195,9 +195,12 @@ async def test_read_file_gates_binary_content(call, fake_fulcra):
 
 async def test_read_file_truncates_large_text(call, fake_fulcra):
     fake_fulcra.resolve_filepath.return_value = [{"id": "f1"}]
-    fake_fulcra.download_file.return_value = io.BytesIO(b"x" * 200_000)
+    download = io.BytesIO(b"x" * 200_000)
+    fake_fulcra.download_file.return_value = download
     text = await call("read_file", {"path": "/big.txt"})
     assert "truncated to the first 100000" in text
+    # Only the start was read; closing releases the connection for the rest.
+    assert download.closed
 
 
 async def test_read_file_missing_is_actionable(call, fake_fulcra):
