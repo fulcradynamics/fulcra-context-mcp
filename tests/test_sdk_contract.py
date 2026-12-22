@@ -23,20 +23,20 @@ async def test_set_contact_identifier(call, fake_fulcra):
     type_id = f'MomentAnnotation/{ANN_UUID}'
     before = {'id': type_id, 'fulcra_userid': FAKE_USER_ID, 'name': 'Mesh Outbox', 'description': 'Prose'}
     description = write_contact_identifier('Prose', 'Trip')
-    fake_fulcra.resolve_data_type.side_effect = [[before], [{**before, 'description': description}]]
+    fake_fulcra.catalog.resolve.side_effect = [[before], [{**before, 'description': description}]]
     row = {**before, 'id': ANN_UUID, 'annotation_type': 'moment', 'spec': None, 'measurement_spec': None, 'tags': []}
     fake_fulcra.fulcra_api.side_effect = [json.dumps(row), b'ignored PUT response', json.dumps({**row, 'description': description})]
     text = await call('set_contact_identifier', {'data_type': type_id, 'identifier': 'Trip'})
     assert json.loads(text)['verified'] is True
-    fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.update.assert_not_called()
     body = {k: row[k] for k in ('name', 'description', 'annotation_type', 'spec', 'measurement_spec', 'tags')}
     body['description'] = description
     fake_fulcra.fulcra_api.assert_any_call('/user/v1alpha1/annotation/' + ANN_UUID, method='PUT', data=body, authenticated=True)
-    fake_fulcra.resolve_data_type.assert_called_with(type_id, fulcra_userid=FAKE_USER_ID)
+    fake_fulcra.catalog.resolve.assert_called_with(type_id, fulcra_userid=FAKE_USER_ID)
 
 
 async def test_create_data_type(call, fake_fulcra):
-    fake_fulcra.create_annotation.return_value = {"id": ANN_UUID, "name": "weight"}
+    fake_fulcra.data_types.create_annotation.return_value = {"id": ANN_UUID, "name": "weight"}
     text = await call(
         "create_data_type",
         {
@@ -46,7 +46,7 @@ async def test_create_data_type(call, fake_fulcra):
             "default_value": "1.5",
         },
     )
-    kwargs = fake_fulcra.create_annotation.call_args.kwargs
+    kwargs = fake_fulcra.data_types.create_annotation.call_args.kwargs
     assert kwargs["annotation_type"] == "numeric"
     assert kwargs["unit"] == "kg"
     assert kwargs["value"] == 1.5
@@ -92,7 +92,7 @@ async def test_create_v1_event_data_type(call, fake_fulcra):
         value_map=None,
         fields_schema=fields,
     )
-    fake_fulcra.create_annotation.assert_not_called()
+    fake_fulcra.data_types.create_annotation.assert_not_called()
     assert text.startswith(f"Created data type {type_id}: ")
     created = json.loads(text.split(": ", 1)[1])
     # the merged record schema is summarized as the type's own fields
@@ -141,8 +141,8 @@ async def test_archive_and_restore_v1_data_type(
     method.return_value = _v1_spec(type_id, {})
     text = await call(tool, {"data_type": type_id})
     method.assert_called_once_with(base_type, V1_UUID)
-    fake_fulcra.delete_annotation.assert_not_called()
-    fake_fulcra.restore_annotation.assert_not_called()
+    fake_fulcra.data_types.delete_annotation.assert_not_called()
+    fake_fulcra.data_types.restore_annotation.assert_not_called()
     verb = "Archived" if deprecated else "Restored"
     assert text.startswith(f"{verb} data type {type_id}")
 
@@ -151,40 +151,40 @@ async def test_archive_annotation_data_type(call, fake_fulcra):
     text = await call(
         "archive_data_type", {"data_type": f"MomentAnnotation/{ANN_UUID}"}
     )
-    fake_fulcra.delete_annotation.assert_called_once_with(ANN_UUID)
-    fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.delete_annotation.assert_called_once_with(ANN_UUID)
+    fake_fulcra.data_types.update.assert_not_called()
     fake_fulcra.data_types.archive.assert_not_called()
     fake_fulcra.data_types.restore.assert_not_called()
     assert text.startswith("Archived data type")
 
 
 async def test_restore_data_type(call, fake_fulcra):
-    fake_fulcra.restore_annotation.return_value = {"id": ANN_UUID}
+    fake_fulcra.data_types.restore_annotation.return_value = {"id": ANN_UUID}
     text = await call(
         "restore_data_type", {"data_type": f"MomentAnnotation/{ANN_UUID}"}
     )
-    fake_fulcra.restore_annotation.assert_called_once_with(ANN_UUID)
+    fake_fulcra.data_types.restore_annotation.assert_called_once_with(ANN_UUID)
     assert text.startswith("Restored data type")
 
 
 async def test_record_data_write_path(call, fake_fulcra):
     type_id = f"MomentAnnotation/{ANN_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": type_id, "api_version": "v1alpha1", "recordable": True}
     ]
-    fake_fulcra.create_tags.return_value = [{"id": "tag-1", "name": "work"}]
-    fake_fulcra.validate_records.return_value = []
-    fake_fulcra.record_data_type.return_value = {"upload_id": "up-1"}
+    fake_fulcra.tags.create_many.return_value = [{"id": "tag-1", "name": "work"}]
+    fake_fulcra.records.validate.return_value = []
+    fake_fulcra.records.upload.return_value = {"upload_id": "up-1"}
 
     text = await call(
         "record_data",
         {"data_type": type_id, "note": "hi", "start_time": START, "tags": ["work"]},
     )
 
-    fake_fulcra.create_tags.assert_called_once_with(["work"])
-    (base, records, version), _ = fake_fulcra.validate_records.call_args
+    fake_fulcra.tags.create_many.assert_called_once_with(["work"])
+    (base, records, version), _ = fake_fulcra.records.validate.call_args
     assert (base, version) == ("MomentAnnotation", "v1alpha1")
-    fake_fulcra.record_data_type.assert_called_once_with(base, records, version)
+    fake_fulcra.records.upload.assert_called_once_with(base, records, version)
     record = records[0]
     assert record["note"] == "hi"
     assert record["tags"] == ["tag-1"]
@@ -194,7 +194,7 @@ async def test_record_data_write_path(call, fake_fulcra):
 
 
 async def test_get_data_catalog(call, fake_fulcra):
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {
             "id": "heart_rate",
             "name": "Heart Rate",
@@ -204,7 +204,7 @@ async def test_get_data_catalog(call, fake_fulcra):
         }
     ]
     text = await call("get_data_catalog")
-    fake_fulcra.v1_catalog.assert_called_once_with(
+    fake_fulcra.catalog.list.assert_called_once_with(
         data_type=None, category=None, fulcra_userid=None
     )
     assert "heart_rate" in text
@@ -284,53 +284,93 @@ async def test_get_calendar_events_by_calendar_name(call, fake_fulcra):
 
 
 async def test_list_files_versions(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [FILE_RECORD]
+    fake_fulcra.files.resolve.return_value = [FILE_RECORD]
     text = await call("list_files", {"path": "a.txt", "include_versions": True})
-    fake_fulcra.resolve_filepath.assert_called_once_with(
+    fake_fulcra.files.resolve.assert_called_once_with(
         "/a.txt", all_versions=True, fulcra_userid=None
     )
     assert text.startswith("Versions of /a.txt")
 
 
 async def test_list_files_falls_back_to_single_file(call, fake_fulcra):
-    fake_fulcra.list_files.return_value = {"folders": [], "files": []}
-    fake_fulcra.resolve_filepath.return_value = [FILE_RECORD]
+    fake_fulcra.files.list.return_value = {"folders": [], "files": []}
+    fake_fulcra.files.resolve.return_value = [FILE_RECORD]
     text = await call("list_files", {"path": "a.txt"})
-    fake_fulcra.resolve_filepath.assert_called_once_with("/a.txt", fulcra_userid=None)
+    fake_fulcra.files.resolve.assert_called_once_with("/a.txt", fulcra_userid=None)
     assert '"name": "a.txt"' in text
 
 
 async def test_write_file(call, fake_fulcra):
-    fake_fulcra.upload_file.return_value = {"file": FILE_RECORD}
+    fake_fulcra.files.upload.return_value = {"file": FILE_RECORD}
     text = await call("write_file", {"path": "a.txt", "content": "hello"})
-    fake_fulcra.upload_file.assert_called_once_with(b"hello", "text/plain", 5, "/a.txt")
+    fake_fulcra.files.upload.assert_called_once_with(b"hello", "text/plain", 5, "/a.txt")
     assert text.startswith("Wrote /a.txt")
 
 
 async def test_delete_file(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [FILE_RECORD]
+    fake_fulcra.files.resolve.return_value = [FILE_RECORD]
     text = await call("delete_file", {"path": "a.txt"})
-    fake_fulcra.delete_file.assert_called_once_with("v1")
+    fake_fulcra.files.delete.assert_called_once_with("v1")
     assert text == "Deleted /a.txt (version v1)."
 
 
 async def test_restore_file(call, fake_fulcra):
-    fake_fulcra.get_file_by_version.return_value = FILE_RECORD
-    fake_fulcra.restore_file.return_value = {**FILE_RECORD, "id": "v2"}
+    fake_fulcra.files.get_version.return_value = FILE_RECORD
+    fake_fulcra.files.restore.return_value = {**FILE_RECORD, "id": "v2"}
     text = await call("restore_file", {"version_id": "v1"})
-    fake_fulcra.get_file_by_version.assert_called_once_with("v1")
-    fake_fulcra.restore_file.assert_called_once_with("v1")
+    fake_fulcra.files.get_version.assert_called_once_with("v1")
+    fake_fulcra.files.restore.assert_called_once_with("v1")
     assert text.startswith("Restored /a.txt")
 
 
 async def test_list_shares_incoming(call, fake_fulcra):
-    fake_fulcra.get_shared_datasets.return_value = [
+    fake_fulcra.shares.list_incoming.return_value = [
         {"datashare_id": "d1", "grant_type": "user", "sharing_fulcra_userid": "u2"},
         {"datashare_id": "self", "grant_type": "self"},
     ]
     text = await call("list_shares", {"direction": "incoming"})
-    fake_fulcra.get_shared_datasets.assert_called_once_with()
-    fake_fulcra.get_datashares.assert_not_called()
+    fake_fulcra.shares.list_incoming.assert_called_once_with()
+    fake_fulcra.shares.list_outgoing.assert_not_called()
     payload = json.loads(text[len("Shares: ") :])
     assert payload["own_fulcra_userid"] == FAKE_USER_ID
     assert [s["datashare_id"] for s in payload["incoming"]] == ["d1"]
+
+
+def test_the_server_calls_no_deprecated_sdk_method():
+    """fulcra-api marks what it is retiring with ``@deprecated``. The server
+    uses the namespaced calls instead (``client.catalog.resolve`` and so on);
+    fakes never warn, so look at the code itself."""
+    import ast
+    import pathlib
+
+    import fulcra_api.connections
+    import fulcra_api.data_type_management
+    import fulcra_api.records
+    from fulcra_api.core import FulcraAPI
+
+    def deprecated(owner):
+        return {name for name in dir(owner) if getattr(getattr(owner, name, None), "__deprecated__", None)}
+
+    client_methods = deprecated(FulcraAPI)
+    helpers = {
+        module.__name__.rsplit(".", 1)[1]: deprecated(module)
+        for module in (fulcra_api.connections, fulcra_api.data_type_management, fulcra_api.records)
+    }
+    assert client_methods and all(helpers.values()), "fulcra-api no longer marks deprecations"
+    package = pathlib.Path(__file__).parent.parent / "fulcra_mcp"
+    our_modules = {path.stem for path in package.rglob("*.py")} | {"tools", "self", "cls"}
+
+    found = []
+    for path in package.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            receiver = node.func.value
+            name = receiver.id if isinstance(receiver, ast.Name) else None
+            method = node.func.attr
+            if name in helpers and method in helpers[name]:
+                found.append(f"{path.name}:{node.lineno} {name}.{method}()")
+            # a flat call is on the client itself (``fulcra.x()``), not a namespace
+            elif method in client_methods and name is not None and name not in our_modules:
+                found.append(f"{path.name}:{node.lineno} .{method}()")
+    assert found == []

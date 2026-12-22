@@ -31,7 +31,7 @@ def check_status(configuration_id: str | None = None) -> dict:
         account = fulcra.get_fulcra_userid()
         if not isinstance(account, str) or not account:
             raise ValueError("Missing account")
-        listing = fulcra.list_files(STATE_ROOT.rstrip("/"))
+        listing = fulcra.files.list(STATE_ROOT.rstrip("/"))
         records = {f["name"][:-3]: f for f in listing["files"]
                    if f["name"].endswith(".md")}
         if not records:
@@ -46,7 +46,7 @@ def check_status(configuration_id: str | None = None) -> dict:
         if not isinstance(configuration_id, str) or configuration_id not in records:
             raise ValueError("Configuration unavailable")
         record = records[configuration_id]
-        with fulcra.download_file(record["id"]) as response:
+        with fulcra.files.download(record["id"]) as response:
             data = response.read(1_000_001)
         if len(data) > 1_000_000:
             raise ValueError("State exceeds status reader limit")

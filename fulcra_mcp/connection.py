@@ -20,7 +20,7 @@ def _uuid(value):
 
 
 def channel_entry(api, owner, channel):
-    entries = api.resolve_data_type(channel, fulcra_userid=owner)
+    entries = api.catalog.resolve(channel, fulcra_userid=owner)
     if len(entries) != 1:
         raise ValueError('Missing or ambiguous channel.')
     entry = entries[0]
@@ -38,7 +38,7 @@ def _authorize(api, own, peer, outbox, expected_peer_userids=None):
         raise ValueError('An open invitation template is not a contact channel.')
     if not entry.get('recordable'):
         raise ValueError('Channel is not recordable.')
-    shares = api.get_datashares()
+    shares = api.shares.list_outgoing()
     expected = expected_peer_userids if expected_peer_userids is not None else [peer]
     if (not isinstance(expected, list) or not expected or len(expected) > 32
             or any(not _uuid(p) or p == own for p in expected)
@@ -77,7 +77,7 @@ def owned_connection(api, data_type, peer_userid, expected_peer_userids=None):
     if not _uuid(own) or own == peer_userid:
         raise ValueError('Distinct authenticated owner required.')
     entry = _authorize(api, own, peer_userid, data_type, expected_peer_userids)
-    fields, required = _user_defined_fields(api.v1_catalog_schema(data_type, 'v1'))
+    fields, required = _user_defined_fields(api.catalog.schema(data_type, 'v1'))
     if (entry.get('record_spec', {}).get('type') != 'event'
             or not _compatible_schema({'fields': fields, 'required_fields': required})):
         raise ValueError('Event connection schema required.')
@@ -98,7 +98,7 @@ def _clear_status(api, entry):
         if parse_status(entry.get('description')) is None:
             return False
         description = remove_status(entry['description'])
-        api.update_data_type('Event', entry['id'].split('/')[1], {'description': description})
+        api.data_types.update('Event', entry['id'].split('/')[1], {'description': description})
         return channel_entry(api, entry['fulcra_userid'], entry['id']).get('description') == description
     except Exception:
         return False
@@ -140,7 +140,7 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
         existing = _readback(api, entry, record)
         if existing:
             return posted(entry, existing)
-        if api.validate_records(outbox, [record], 'v1'):
+        if api.records.validate(outbox, [record], 'v1'):
             raise ValueError('Channel schema validation failed; nothing submitted.')
         for attempt in range(max_attempts):
             # Revalidate even on retry; grants and record ingestion are not atomic.
@@ -150,7 +150,7 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
             attempted = True
             uploaded = False
             try:
-                api.record_data_type(outbox, [record], 'v1', delivery='immediate')
+                api.records.upload(outbox, [record], 'v1', delivery='immediate')
                 uploaded = True
             except FulcraAPIError as exc:
                 if exc.status_code < 500:
@@ -190,13 +190,13 @@ def end(api, *, data_type, peer_userid, archive=False):
     result = dict(data_type=data_type, peer_userid=peer_userid, ended=False, archived=False)
     try:
         own, _ = owned_connection(api, data_type, peer_userid)
-        narrow = [s for s in api.get_datashares() if not s.get('share_all_data')
+        narrow = [s for s in api.shares.list_outgoing() if not s.get('share_all_data')
                   and s.get('fulcra_data_types') == [data_type]]
         for share in narrow:
             if api.get_fulcra_userid() != own:
                 raise ValueError('Authenticated account changed.')
-            api.delete_datashare(share.get('id') or share['datashare_id'])
-        remaining = api.get_datashares()
+            api.shares.delete(share.get('id') or share['datashare_id'])
+        remaining = api.shares.list_outgoing()
         if any(not s.get('share_all_data') and s.get('fulcra_data_types') == [data_type]
                for s in remaining):
             raise ValueError('A narrow contact grant remains.')
@@ -205,8 +205,8 @@ def end(api, *, data_type, peer_userid, archive=False):
             result['broader_access_remains'] = True
         result['ended'] = True
         if archive:
-            api.update_data_type('Event', data_type.split('/')[1], {'deprecated': True})
-            entries = api.resolve_data_type(data_type, fulcra_userid=own)
+            api.data_types.update('Event', data_type.split('/')[1], {'deprecated': True})
+            entries = api.catalog.resolve(data_type, fulcra_userid=own)
             if len(entries) != 1 or not entries[0].get('deprecated'):
                 raise ValueError('Archive not verified.')
             result['archived'] = True

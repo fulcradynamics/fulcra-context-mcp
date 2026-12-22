@@ -16,18 +16,18 @@ PREFS = 'Event/00000000-0000-4000-8000-0000000000ff'
 @pytest.fixture
 def storage(fake_fulcra):
     fake_fulcra.get_fulcra_userid.return_value = OWN
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
     catalog = []
-    fake_fulcra.v1_catalog.side_effect = lambda **kwargs: [dict(e) for e in catalog]
-    def create(base, body):
-        assert base == 'Event' and set(body) == {'name', 'description'}
-        catalog.append(dict(id=PREFS, fulcra_userid=OWN, api_version='v1', **body))
+    fake_fulcra.catalog.list.side_effect = lambda **kwargs: [dict(e) for e in catalog]
+    def create(data_type, name, *, description=None, **options):
+        assert data_type == {'id': 'Event', 'api_version': 'v1'} and not any(options.values())
+        catalog.append(dict(id=PREFS, fulcra_userid=OWN, api_version='v1', name=name, description=description))
         return catalog[-1]
     def update(base, type_id, body):
         assert list(body) == ['description']
         next(e for e in catalog if e['id'] == base + '/' + type_id).update(body)
-    fake_fulcra.create_data_type.side_effect = create
-    fake_fulcra.update_data_type.side_effect = update
+    fake_fulcra.data_types.create.side_effect = create
+    fake_fulcra.data_types.update.side_effect = update
     return fake_fulcra, catalog
 
 
@@ -42,7 +42,7 @@ async def test_native_defaults_guidance_and_verified_update(storage):
         assert initial['checking_preferences'] == ''
         assert 'checking_preferences' not in initial['schema']['properties']
         assert initial['layout'][-1]['title'] == 'For more specific preferences, chat with your agent.'
-        api.create_data_type.assert_not_called()
+        api.data_types.create.assert_not_called()
         saved = (await client.call_tool('update_fulcra_settings', {'set': {
             'checking_preferences': 'Treecle messages about travel are important.',
             'pause_autonomous_replies': True}})).structured_content
@@ -52,7 +52,7 @@ async def test_native_defaults_guidance_and_verified_update(storage):
         assert current['checking_preferences'] == 'Treecle messages about travel are important.'
     assert len(catalog) == 1 and catalog[0]['name'] == 'Fulcra Contact Preferences'
     policy.update(api, {'notifications': 'none'})
-    api.create_data_type.assert_called_once()
+    api.data_types.create.assert_called_once()
     assert json.loads(catalog[0]['description'])['global_preferences']['notifications'] == 'none'
 
 
@@ -64,7 +64,7 @@ async def test_invalid_updates_do_not_write(storage, changes):
     async with Client(mcp) as client:
         result = await client.call_tool('update_fulcra_settings', {'set': changes}, raise_on_error=False)
         assert result.is_error
-    api.create_data_type.assert_not_called()
+    api.data_types.create.assert_not_called()
 
 
 def test_contact_overrides_share_the_document(storage):
@@ -79,7 +79,7 @@ def test_contact_overrides_share_the_document(storage):
     policy.set_overrides(api, key, {})
     assert policy.contact(api, key) == (policy.read(api), {})
     assert policy.read(api)['notifications'] == 'none'
-    assert api.update_data_type.call_count == 2
+    assert api.data_types.update.call_count == 2
 
 
 def test_global_pause_applies_to_every_contact():
@@ -109,7 +109,7 @@ async def test_notification_labels_roundtrip_to_canonical_storage(storage):
 def test_shared_preferences_fail_closed(storage, share):
     api, _ = storage
     policy.update(api, {'notifications': 'none'})
-    api.get_datashares.return_value = [share]
+    api.shares.list_outgoing.return_value = [share]
     with pytest.raises(ValueError):
         policy.read(api)
     with pytest.raises(ValueError):
@@ -120,13 +120,13 @@ def test_shared_preferences_fail_closed(storage, share):
     dict(fulcra_data_types=['Event/*']), dict(fulcra_data_types=[PREFS, 'StepCount'])])
 def test_broad_shares_allow_preference_creation_and_updates(storage, share):
     api, _ = storage
-    api.get_datashares.return_value = [share]
+    api.shares.list_outgoing.return_value = [share]
     policy.update(api, {'notifications': 'none'})
     assert policy.read(api)['notifications'] == 'none'
     policy.update(api, {'notifications': 'all_messages'})
     assert policy.read(api)['notifications'] == 'all_messages'
-    api.create_datashare.assert_not_called()
-    api.delete_datashare.assert_not_called()
+    api.shares.create.assert_not_called()
+    api.shares.delete.assert_not_called()
 
 
 @pytest.mark.parametrize('description', ['not json', '{"version":2,"global_preferences":{},"overrides":{}}',
@@ -139,7 +139,7 @@ def test_malformed_document_fails_closed(storage, description):
         policy.read(api)
     with pytest.raises(ValueError):
         policy.update(api, {'notifications': 'none'})
-    api.update_data_type.assert_not_called()
+    api.data_types.update.assert_not_called()
 
 
 def test_ignores_foreign_and_archived_types_and_detects_unverified_save(storage):
@@ -149,7 +149,7 @@ def test_ignores_foreign_and_archived_types_and_detects_unverified_save(storage)
     catalog.append(dict(id='Event/00000000-0000-4000-8000-0000000000dd', fulcra_userid=OWN, deprecated=True,
                         api_version='v1', name=policy.NAME, description='{}'))
     assert policy.read(api) == policy.DEFAULTS
-    api.create_data_type.side_effect = None
+    api.data_types.create.side_effect = None
     with pytest.raises(ValueError):
         policy.update(api, {'notifications': 'none'})
 
@@ -157,12 +157,12 @@ def test_ignores_foreign_and_archived_types_and_detects_unverified_save(storage)
 async def test_user_can_share_preferences_and_app_then_refuses_them(storage):
     api, _ = storage
     policy.update(api, {'notifications': 'none'})
-    api.create_datashare.return_value = {'datashare': {'datashare_id': 'd1'}}
+    api.shares.create.return_value = {'datashare': {'datashare_id': 'd1'}}
     async with Client(mcp) as client:
         result = await client.call_tool('create_share', {
             'name': 'x', 'with_user_ids': [PEER], 'data_types': [PREFS]})
     assert result.content[0].text.startswith('Created share')
-    api.get_datashares.return_value = [{'share_all_data': False, 'fulcra_data_types': [PREFS]}]
+    api.shares.list_outgoing.return_value = [{'share_all_data': False, 'fulcra_data_types': [PREFS]}]
     with pytest.raises(ValueError, match='targeted share'):
         policy.read(api)
 
@@ -173,7 +173,7 @@ def test_real_sdk_create_then_update_description(monkeypatch):
     from conftest import real_sdk
     api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': OWN})
-    monkeypatch.setattr(api, 'get_datashares', lambda: [])
+    monkeypatch.setattr(api.shares, 'list_outgoing', lambda: [])
     row = {}
     methods = []
     def transport(req):
@@ -186,6 +186,7 @@ def test_real_sdk_create_then_update_description(monkeypatch):
         body = json.loads(req.content)
         if req.method == 'POST':
             assert path == '/input/v1/data_type/Event'
+            assert set(body) == {'name', 'description'} and body['name'] == policy.NAME
             row.update(id=PREFS, fulcra_userid=OWN, api_version='v1', **body)
         else:
             assert path == '/input/v1/data_type/' + PREFS and list(body) == ['description']

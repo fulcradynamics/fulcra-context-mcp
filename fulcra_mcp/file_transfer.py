@@ -307,7 +307,7 @@ def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
     # FastMCP has already percent-decoded the template's path.
     path = _file_path(path)
     try:
-        record = fulcra.resolve_filepath(path, fulcra_userid=fulcra_userid)[0]
+        record = fulcra.files.resolve(path, fulcra_userid=fulcra_userid)[0]
     except Exception:
         if fulcra_userid:
             raise ResourceError(
@@ -320,7 +320,7 @@ def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
             f"{path} is {size} bytes, too large to read in one message (the most "
             f"is {MAX_RESOURCE_BYTES}). read_file with as_link=true gives a link to it."
         )
-    with fulcra.download_file(record["id"], fulcra_userid=fulcra_userid) as response:
+    with fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as response:
         data = response.read()
     mime_type = guess_content_type(record.get("name") or path)
     if _is_text_type(mime_type):
@@ -738,7 +738,7 @@ def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None
         folder.mkdir(parents=True, exist_ok=True)
         target = _unique_local_path(folder, name)
         with (
-            fulcra.download_file(record["id"], fulcra_userid=fulcra_userid) as response,
+            fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as response,
             target.open("wb") as out,
         ):
             while chunk := response.read(1024 * 1024):

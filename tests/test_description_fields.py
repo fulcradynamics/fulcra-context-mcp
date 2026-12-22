@@ -70,10 +70,10 @@ def test_save_adjacent_legacy_metadata_roundtrips(monkeypatch):
     entry = {'recordable': True, 'description': 'Notes[agent_connection: ' + json.dumps(old) + ']More'}
     api = Mock()
     api.get_fulcra_userid.return_value = 'owner'
-    api.update_data_type.side_effect = lambda kind, identifier, fields: entry.update(fields)
+    api.data_types.update.side_effect = lambda kind, identifier, fields: entry.update(fields)
     monkeypatch.setattr(channel_metadata, 'channel_entry', lambda *args: entry)
     channel_metadata.save_metadata(api, 'owner', 'Event/channel', new, expected=old)
-    api.update_data_type.assert_called_once_with('Event', 'channel', {'description': entry['description']})
+    api.data_types.update.assert_called_once_with('Event', 'channel', {'description': entry['description']})
     assert entry['description'] == 'Notes\n' + render_field('agent_connection', new) + '\nMore'
     assert parse_metadata(entry['description']) == new
 

@@ -72,7 +72,7 @@ def _history(api, owner, channel, start=None, end=None):
     duration = end - start + timedelta(seconds=1)
     span = f'{duration.days}d' + (f'{duration.seconds}s' if duration.seconds else '')
     query = f'{{__name__="{channel}"}}[{span}] @ {end.timestamp()}'
-    response = api.fulcra_v1_records(query, fulcra_userid=owner)
+    response = api.records.query(query, fulcra_userid=owner)
     # Consume every JSONL line; a partial/malformed response must fail closed.
     return [json.loads(line) for line in response.splitlines() if line.strip()]
 
@@ -87,7 +87,7 @@ def _channel(api, owner, data_type, own=False):
     if not isinstance(data_type, str) or not re.fullmatch('Event/' + UUID_PATTERN, data_type):
         raise ValueError('Exact Event channel required.')
     entry = channel_entry(api, owner, data_type)
-    schema = api.v1_catalog_schema(data_type, 'v1', fulcra_userid=owner)
+    schema = api.catalog.schema(data_type, 'v1', fulcra_userid=owner)
     if not isinstance(schema, dict) or not isinstance(schema.get('properties'), dict):
         raise ValueError('Incomplete channel schema.')
     fields, required = _user_defined_fields(schema)
@@ -102,7 +102,7 @@ def _state(api):
     own = api.get_fulcra_userid()
     if not _uuid(own):
         raise ValueError('Authenticated owner required.')
-    catalog = api.v1_catalog(fulcra_userid=own)
+    catalog = api.catalog.list(fulcra_userid=own)
     if not isinstance(catalog, list):
         raise ValueError('Invitation catalog unavailable.')
     entries = [e for e in catalog if e.get('fulcra_userid') == own
@@ -167,7 +167,7 @@ def _save(api, own, entries, document):
 
 def _targeted(api, channel):
     # Explicit channel grants, not independent broad access policy.
-    return [share for share in api.get_datashares()
+    return [share for share in api.shares.list_outgoing()
             if not share.get('share_all_data') and share.get('fulcra_data_types') == [channel]]
 
 
@@ -215,7 +215,7 @@ def _evidence(api, own, prefix='handshake'):
     if not windows:
         return {}
     with _checking('incoming_grants'):
-        grants = api.get_shared_datasets()
+        grants = api.shares.list_incoming()
     channels = set()
     for grant in grants:
         if grant.get('grant_type') in ('self', 'group'):
@@ -339,7 +339,7 @@ def _match_open(api, own, document, template, invite):
                 if _targeted(api, data_type):
                     _authorize(api, own, peer, data_type)
                 else:
-                    api.create_datashare(datashare_name='connect-our-agents invitation',
+                    api.shares.create(datashare_name='connect-our-agents invitation',
                         fulcra_data_types=[data_type], allowed_user_ids=[peer], share_all_data=False,
                         allowed_group_ids=None, time_start=None, time_end=None)
             _authorize(api, own, peer, data_type)
@@ -403,7 +403,7 @@ def match(api):
                         if _targeted(api, data_type):
                             _authorize(api, own, peer, data_type)
                         else:
-                            api.create_datashare(datashare_name='connect-our-agents invitation',
+                            api.shares.create(datashare_name='connect-our-agents invitation',
                                 fulcra_data_types=[data_type], allowed_user_ids=[peer], share_all_data=False,
                                 allowed_group_ids=None, time_start=None, time_end=None)
                     # Independent grant readback, never trust a create response.
@@ -454,7 +454,7 @@ def _without_inviter(description):
 
 
 def _standing_entry(api, own):
-    entries = [e for e in api.v1_catalog(fulcra_userid=own)
+    entries = [e for e in api.catalog.list(fulcra_userid=own)
                if e.get('name') == STANDING_NAME and e.get('fulcra_userid') == own
                and e.get('api_version') == 'v1' and e.get('id', '').startswith('Event/')
                and not e.get('deprecated') and not e.get('deleted_at')]
@@ -487,7 +487,7 @@ def standing(api, inviter_name=None):
         if inviter_name is not None and inviter_name != _standing_inviter(entry['description']):
             from .description_fields import write_field
             description = write_field(entry['description'], 'standing_invitation_inviter', inviter_name or None)
-            api.update_data_type('Event', entry['id'].split('/')[1], {'description': description})
+            api.data_types.update('Event', entry['id'].split('/')[1], {'description': description})
             entry = _standing_entry(api, own)
             if not entry or _standing_inviter(entry['description']) != inviter_name:
                 raise ValueError('Name not saved.')
@@ -521,7 +521,7 @@ def create(api, inviter_name, recipient_name, recipient_userid=None, *, progress
         if progress is not None:
             progress.update(prepared, stage='sharing' if recipient_userid else 'prepared')
         if recipient_userid:
-            api.create_datashare(datashare_name=f'{SHARE_NAME_PREFIX[-1]}: {identifier}',
+            api.shares.create(datashare_name=f'{SHARE_NAME_PREFIX[-1]}: {identifier}',
                 fulcra_data_types=[data_type], allowed_user_ids=[recipient_userid], share_all_data=False,
                 allowed_group_ids=None, time_start=None, time_end=None)
             _authorize(api, own, recipient_userid, data_type)

@@ -50,7 +50,7 @@ async def test_share_description_is_endpoint_local(servers, monkeypatch):
         "Only share what the user authorized."
     )
     api = Mock()
-    api.create_datashare.return_value = {'datashare': {'datashare_id': 'test-share'}}
+    api.shares.create.return_value = {'datashare': {'datashare_id': 'test-share'}}
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     results = []
     # Repeat discovery after both endpoints have listed and invoked the tool.
@@ -66,7 +66,7 @@ async def test_share_description_is_endpoint_local(servers, monkeypatch):
                 'file_paths': ['/shared/topic/'],
             })
             results.append(result.content)
-            api.create_datashare.assert_called_once_with(
+            api.shares.create.assert_called_once_with(
                 datashare_name='Authorized folder',
                 fulcra_data_types=['file:/shared/topic/'],
                 allowed_user_ids=['recipient'], allowed_group_ids=None,

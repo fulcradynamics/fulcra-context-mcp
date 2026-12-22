@@ -76,7 +76,7 @@ def accept(api, inviter_userid, topic, sender, introduction, response_channel=No
                                                kind='message', priority='P2', topic=topic)
             if response_channel is not None and not re.fullmatch('Event/' + UUID_PATTERN, response_channel):
                 raise ValueError('Exact owned Event channel required.')
-            catalog = api.v1_catalog(fulcra_userid=own)
+            catalog = api.catalog.list(fulcra_userid=own)
             prior = []
             for entry in catalog:
                 if entry.get('fulcra_userid') != own or entry.get('api_version') != 'v1':
@@ -104,7 +104,7 @@ def accept(api, inviter_userid, topic, sender, introduction, response_channel=No
                 if metadata.get('invitation') or metadata.get('acceptance'):
                     raise ValueError('Channel already has an invitation or acceptance attempt.')
                 result['data_type'] = response_channel
-                if api.validate_records(response_channel, [record], 'v1'):
+                if api.records.validate(response_channel, [record], 'v1'):
                     raise ValueError('Channel schema validation failed; nothing reserved or shared.')
                 expected = copy.deepcopy(metadata)
                 metadata.update(version=1, acceptance=marker)
@@ -121,7 +121,7 @@ def accept(api, inviter_userid, topic, sender, introduction, response_channel=No
                 result['data_type'] = response_channel
                 invitations._channel(api, own, response_channel, own=True)
                 stage = 'validating_created_channel'
-                if api.validate_records(response_channel, [record], 'v1'):
+                if api.records.validate(response_channel, [record], 'v1'):
                     raise ValueError('Channel schema validation failed; created channel was not shared.')
             entry = invitations._channel(api, own, response_channel, own=True)
             if parse_metadata(entry.get('description')).get('acceptance') != marker:
@@ -129,7 +129,7 @@ def accept(api, inviter_userid, topic, sender, introduction, response_channel=No
             if api.get_fulcra_userid() != own:
                 raise ValueError('Account changed.')
             stage = 'sharing'
-            api.create_datashare(datashare_name='connect-our-agents invitation response',
+            api.shares.create(datashare_name='connect-our-agents invitation response',
                 fulcra_data_types=[response_channel], allowed_user_ids=[inviter_userid],
                 share_all_data=False, allowed_group_ids=None, time_start=None, time_end=None)
             _authorize(api, own, inviter_userid, response_channel)

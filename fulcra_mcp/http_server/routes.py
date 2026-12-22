@@ -101,7 +101,7 @@ def file_download(token: str) -> Response:
             media_type="text/plain",
         )
     try:
-        upstream = fulcra.download_file(
+        upstream = fulcra.files.download(
             target["file_id"], fulcra_userid=target.get("fulcra_userid")
         )
     except Exception as exc:

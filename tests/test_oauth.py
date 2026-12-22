@@ -249,7 +249,7 @@ async def test_file_links_are_made_for_the_caller_s_login(
 ):
     """Through the real endpoint: tools run in worker threads, and must still
     find the request's login."""
-    fake_fulcra.resolve_filepath.return_value = [
+    fake_fulcra.files.resolve.return_value = [
         {"id": "file-1", "name": "q3.xlsx", "path": "/reports/q3.xlsx", "size": 3}
     ]
     monkeypatch.setattr(settings, "fulcra_environment", "hosted")

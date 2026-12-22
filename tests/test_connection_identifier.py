@@ -16,7 +16,7 @@ def api(monkeypatch):
                  'api_version': 'v1alpha1', 'description': 'Keep prose\n  exactly.',
                  'record_spec': {'schema': 'unchanged'}, 'deprecated': False,
                  'annotation_type': 'moment', 'spec': None, 'measurement_spec': None, 'tags': []}
-    api.resolve_data_type.side_effect = lambda *a, **kw: [dict(api.entry)]
+    api.catalog.resolve.side_effect = lambda *a, **kw: [dict(api.entry)]
     def transport(path, *, method, authenticated, data=None):
         assert path == '/user/v1alpha1/annotation/' + TYPE_ID.split('/')[1]
         assert authenticated is True
@@ -36,17 +36,17 @@ def test_tool_description_only_verified_and_noop(api):
     result = json.loads(fn(TYPE_ID, 'Travel'))
     assert result['identifier'] == 'Travel' and result['changed'] is True
     assert api.entry == {**original, 'description': helper().write_contact_identifier(original['description'], 'Travel')}
-    api.update_data_type.assert_not_called()
+    api.data_types.update.assert_not_called()
     writes = [c for c in api.fulcra_api.call_args_list if c.kwargs['method'] == 'PUT']
     assert len(writes) == 1
     assert writes[0].kwargs['data'] == {'name': original['name'], 'description': api.entry['description'],
                                       'annotation_type': 'moment', 'spec': None, 'measurement_spec': None, 'tags': []}
-    assert api.resolve_data_type.call_count == 2
-    for call in api.resolve_data_type.call_args_list:
+    assert api.catalog.resolve.call_count == 2
+    for call in api.catalog.resolve.call_args_list:
         assert call.kwargs == {'fulcra_userid': 'own'}
     result = json.loads(fn(TYPE_ID, 'Travel'))
     assert result['changed'] is False
-    assert api.resolve_data_type.call_count == 4
+    assert api.catalog.resolve.call_count == 4
     assert sum(c.kwargs['method'] == 'PUT' for c in api.fulcra_api.call_args_list) == 1
 
 
@@ -55,17 +55,17 @@ def test_tool_ownership_and_scope(api, change):
     api.entry.update(change)
     result = getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
     assert 'verified' not in result.lower()
-    api.update_data_type.assert_not_called()
+    api.data_types.update.assert_not_called()
 
 
 def test_tool_ambiguous_resolution_and_malformed_marker(api):
-    api.resolve_data_type.side_effect = lambda *a, **kw: [dict(api.entry), dict(api.entry)]
+    api.catalog.resolve.side_effect = lambda *a, **kw: [dict(api.entry), dict(api.entry)]
     assert 'ambiguous' in (getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
-    api.update_data_type.assert_not_called()
-    api.resolve_data_type.side_effect = lambda *a, **kw: [dict(api.entry)]
+    api.data_types.update.assert_not_called()
+    api.catalog.resolve.side_effect = lambda *a, **kw: [dict(api.entry)]
     api.entry['description'] = 'Prose [mesh_identifier: bad]'
     assert 'malformed' in (getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
-    api.update_data_type.assert_not_called()
+    api.data_types.update.assert_not_called()
 
 
 def test_tool_readback_mismatch_is_not_success(api):
@@ -78,8 +78,8 @@ def test_tool_readback_mismatch_is_not_success(api):
 @pytest.mark.parametrize('value', ['MomentAnnotation/not-a-uuid', 'Metric/12345678-1234-4234-8234-123456789abc', '12345678-1234-4234-8234-123456789abc'])
 def test_tool_rejects_invalid_id_without_lookup(api, value):
     getattr(tools, 'set_contact_identifier')(value, 'Travel')
-    api.resolve_data_type.assert_not_called()
-    api.update_data_type.assert_not_called()
+    api.catalog.resolve.assert_not_called()
+    api.data_types.update.assert_not_called()
 
 
 def test_tool_requires_auth(monkeypatch):

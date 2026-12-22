@@ -68,7 +68,7 @@ async def test_a_tool_call_is_timed_to_its_result_not_its_headers(reader, fake_f
         time.sleep(0.2)
         return {"userid": "u"}
 
-    fake_fulcra.get_user_info.side_effect = slow
+    fake_fulcra.user.info.side_effect = slow
     [response] = await _request(("POST", "/mcp", TOOL_CALL))
     assert response.status_code == 200
     [point] = _points(reader)
@@ -83,7 +83,7 @@ async def test_a_tool_call_is_timed_to_its_result_not_its_headers(reader, fake_f
 
 
 async def test_a_failing_tool_is_labeled_with_its_error(reader, fake_fulcra):
-    fake_fulcra.get_user_info.side_effect = RuntimeError("upstream down")
+    fake_fulcra.user.info.side_effect = RuntimeError("upstream down")
     await _request(("POST", "/mcp", TOOL_CALL))
     [point] = _points(reader)
     assert point.attributes["gen_ai.tool.name"] == "get_user_info"

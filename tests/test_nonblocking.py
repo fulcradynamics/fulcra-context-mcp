@@ -131,7 +131,7 @@ async def test_concurrent_tool_calls_overlap_and_do_not_block_event_loop(fake_fu
         barrier.wait()
         return {"timezone": "America/New_York"}
 
-    fake_fulcra.get_user_info.side_effect = blocking_user_info
+    fake_fulcra.user.info.side_effect = blocking_user_info
 
     async def heartbeat():
         await asyncio.wait_for(entered.wait(), timeout=2.0)
@@ -159,7 +159,7 @@ async def test_get_fulcra_object_runs_off_the_event_loop(monkeypatch):
     seen = []
 
     fake = MagicMock()
-    fake.get_user_info.return_value = {"timezone": "UTC"}
+    fake.user.info.return_value = {"timezone": "UTC"}
 
     def tracking_get_fulcra():
         seen.append(threading.get_ident())
@@ -187,10 +187,10 @@ async def test_file_manager_and_mentions_run_off_the_event_loop(fake_fulcra, app
         seen["catalog"] = threading.get_ident()
         return []
 
-    fake_fulcra.list_files.side_effect = track_files
-    fake_fulcra.v1_catalog.side_effect = track_catalog
-    fake_fulcra.get_datashares.return_value = []
-    fake_fulcra.get_shared_datasets.return_value = []
+    fake_fulcra.files.list.side_effect = track_files
+    fake_fulcra.catalog.list.side_effect = track_catalog
+    fake_fulcra.shares.list_outgoing.return_value = []
+    fake_fulcra.shares.list_incoming.return_value = []
     fake_fulcra.get_fulcra_userid.return_value = "own-id"
 
     async with Client(mcp) as client:

@@ -15,7 +15,7 @@ async def test_contact_identifier_http_auth_and_contract(tmp_path, monkeypatch):
     fake.get_fulcra_userid.return_value = 'own'
     type_id = 'MomentAnnotation/12345678-1234-4234-8234-123456789abc'
     entry = {'id': type_id, 'fulcra_userid': 'own', 'name': 'Mesh Outbox', 'description': 'Prose'}
-    fake.resolve_data_type.side_effect = lambda *a, **kw: [dict(entry)]
+    fake.catalog.resolve.side_effect = lambda *a, **kw: [dict(entry)]
     def transport(path, *, method, authenticated, data=None):
         assert path == '/user/v1alpha1/annotation/' + type_id.split('/')[1]
         assert authenticated is True
@@ -68,5 +68,5 @@ async def test_contact_identifier_http_auth_and_contract(tmp_path, monkeypatch):
         result = (await rpc('tools/call', call))['result']['content'][0]['text']
         assert 'Only the authenticated' in result
         assert sum(c.kwargs['method'] == 'PUT' for c in fake.fulcra_api.call_args_list) == 1
-    fake.update_data_type.assert_not_called()
-    assert {c[0] for c in fake.mock_calls} == {'get_fulcra_userid', 'resolve_data_type', 'fulcra_api'}
+    fake.data_types.update.assert_not_called()
+    assert {c[0] for c in fake.mock_calls} == {'get_fulcra_userid', 'catalog.resolve', 'fulcra_api'}

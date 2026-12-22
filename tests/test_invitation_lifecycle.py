@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from conftest import records_from, use_sdk_through
+from conftest import records_from, sdk_namespaces, use_sdk_through
 import jsonschema
 from fastmcp import Client
 from fulcra_api import connections
@@ -20,12 +20,13 @@ PEER = '00000000-0000-4000-8000-000000000002'
 OTHER = '00000000-0000-4000-8000-000000000003'
 
 
+@sdk_namespaces
 class Account:
     def __init__(self, owner, accounts):
         self.owner = owner
         self.accounts = accounts
-        self.catalog = []
-        self.shares = []
+        self.catalog_rows = []
+        self.datashares = []
         self.rows = {}
         self.writes = []
         self.fail = None
@@ -35,7 +36,7 @@ class Account:
         return self.owner
 
     def v1_catalog(self, fulcra_userid=None):
-        return copy.deepcopy(self.accounts[fulcra_userid or self.owner].catalog)
+        return copy.deepcopy(self.accounts[fulcra_userid or self.owner].catalog_rows)
 
     def resolve_data_type(self, channel, fulcra_userid):
         return [e for e in self.v1_catalog(fulcra_userid) if e['id'] == channel]
@@ -50,32 +51,32 @@ class Account:
         entry = dict(id='Event/' + str(uuid4()), fulcra_userid=self.owner,
                      api_version='v1', recordable=True, **copy.deepcopy(body))
         entry['record_spec']['type'] = 'event'
-        self.catalog.append(entry)
+        self.catalog_rows.append(entry)
         if self.fail == 'create':
             raise TimeoutError()
         return copy.deepcopy(entry)
 
     def update_data_type(self, base, id, body):
         self.writes.append(('update', copy.deepcopy(body)))
-        next(e for e in self.catalog if e['id'] == base + '/' + id).update(body)
+        next(e for e in self.catalog_rows if e['id'] == base + '/' + id).update(body)
         if self.fail == 'prepare':
             raise TimeoutError()
 
     def get_datashares(self):
-        return copy.deepcopy(self.shares)
+        return copy.deepcopy(self.datashares)
 
     def create_datashare(self, **kwargs):
         self.writes.append(('share', kwargs))
         if self.fail == 'share':
             raise TimeoutError()
-        self.shares.append(dict(id=str(uuid4()), fulcra_data_types=kwargs['fulcra_data_types'],
+        self.datashares.append(dict(id=str(uuid4()), fulcra_data_types=kwargs['fulcra_data_types'],
                                 share_all_data=False, datashare_name=kwargs['datashare_name'],
                                 permissions=[dict(allowed_fulcra_userid=p) for p in kwargs['allowed_user_ids']]))
 
     def get_shared_datasets(self):
         return [dict(grant_type='user', sharing_fulcra_userid=owner,
                      fulcra_data_types=s['fulcra_data_types'], datashare_name=s['datashare_name'])
-                for owner, api in self.accounts.items() for s in api.shares
+                for owner, api in self.accounts.items() for s in api.datashares
                 if self.owner in [p['allowed_fulcra_userid'] for p in s['permissions']]]
 
     def fulcra_v1_records(self, query, fulcra_userid):
@@ -158,7 +159,7 @@ async def test_two_account_tool_only_lifecycle(accounts, server, matcher):
         matched = await call(inviter, 'match_agent_invitations')
         assert matched['results'][0]['status'] == 'matched'
         assert matched['results'][0]['peer_userid'] == PEER
-        assert len(a.shares) == 1
+        assert len(a.datashares) == 1
         followup = await call(inviter, 'send_agent_message', connection=invite['data_type'], sender='Alex agent', body='Connected follow-up')
         assert followup['status'] == 'posted'
         assert (await call(inviter, 'match_agent_invitations'))['results'] == []
@@ -173,7 +174,7 @@ async def test_create_partial_failure_keeps_recovery_identity(accounts, stage):
     assert result['status'] == 'uncertain' and result['retryable'] is False
     assert result['own_userid'] == OWN and not result['sent']
     if stage != 'create':
-        assert result['data_type'] == a.catalog[0]['id']
+        assert result['data_type'] == a.catalog_rows[0]['id']
     assert len([w for w in a.writes if w[0] == 'create']) == 1
     assert not a.rows
 
@@ -218,14 +219,14 @@ async def test_reuse_empty_response_channel_and_reject_wrong_owner(accounts):
         assert wrong['status'] == 'rejected'
         result = await call(client, 'accept_agent_invitation', response_channel=own_channel, **args)
     assert result['status'] == 'introduction_posted'
-    assert len(a.catalog) == 1
+    assert len(a.catalog_rows) == 1
     assert a.rows[own_channel][0]['topic'] == args['topic']
 
 
 async def test_denied_acceptance_send_and_independent_broad_share(accounts, monkeypatch):
     from fulcra_api.exceptions import FulcraAPIError
     a, b, active = accounts
-    a.shares.append(dict(id=str(uuid4()), share_all_data=True, fulcra_data_types=[], permissions=[]))
+    a.datashares.append(dict(id=str(uuid4()), share_all_data=True, fulcra_data_types=[], permissions=[]))
     def deny(channel, rows, version, *, delivery=None):
         a.writes.append(('send', rows))
         raise FulcraAPIError(403, 'denied')
@@ -238,7 +239,7 @@ async def test_denied_acceptance_send_and_independent_broad_share(accounts, monk
         before = copy.deepcopy(a.writes)
         assert (await call(client, 'accept_agent_invitation', **args))['status'] == 'recovery_required'
         assert a.writes == before
-    assert a.shares[0]['share_all_data'] is True
+    assert a.datashares[0]['share_all_data'] is True
     assert sum(w[0] == 'send' for w in a.writes) == 1
 
 

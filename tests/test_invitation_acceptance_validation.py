@@ -29,8 +29,8 @@ async def test_target_schema_before_reservation(accounts, monkeypatch):
     async with Client(mcp) as client:
         rejected = await call(client, 'accept_agent_invitation', introduction='Approved hello', **args)
         assert rejected['status'] == 'rejected'
-        assert not a.writes and not a.shares and not a.rows
-        assert not parse_metadata(a.catalog[0]['description']).get('acceptance')
+        assert not a.writes and not a.datashares and not a.rows
+        assert not parse_metadata(a.catalog_rows[0]['description']).get('acceptance')
         assert not b.get_shared_datasets()
         accepted = await call(client, 'accept_agent_invitation', introduction='Hello', **args)
     assert accepted['status'] == 'introduction_posted'
@@ -52,10 +52,10 @@ async def test_created_validation_failure_does_not_share(accounts, monkeypatch, 
     async with Client(mcp) as client:
         result = await call(client, 'accept_agent_invitation', **args)
         assert result['status'] == 'uncertain'
-        assert result['data_type'] == a.catalog[0]['id']
+        assert result['data_type'] == a.catalog_rows[0]['id']
         assert result['retryable'] is False
         assert [w[0] for w in a.writes] == ['create']
-        assert not a.shares and not a.rows and not b.get_shared_datasets()
+        assert not a.datashares and not a.rows and not b.get_shared_datasets()
         before = copy.deepcopy(a.writes)
         assert (await call(client, 'accept_agent_invitation', **args))['status'] == 'recovery_required'
         assert a.writes == before
@@ -75,10 +75,10 @@ async def test_openai_standing_generic_acceptance_openai_match(accounts):
         matched = await call(client, 'match_agent_invitations')
         assert matched['results'][0]['status'] == 'matched'
         assert matched['results'][0]['peer_userid'] == PEER
-        assert all(invite['data_type'] not in s['fulcra_data_types'] for s in a.shares)
+        assert all(invite['data_type'] not in s['fulcra_data_types'] for s in a.datashares)
         assert (await call(client, 'match_agent_invitations'))['results'] == []
     active.set(b)
-    b.shares.clear()
+    b.datashares.clear()
     before = copy.deepcopy(b.writes)
     async with Client(mcp) as client:
         recovery = await call(client, 'accept_agent_invitation', inviter_userid=OWN,
