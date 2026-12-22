@@ -1,9 +1,10 @@
 """Serialized HTTP MCP smoke with real request auth and only synthetic backend data."""
 
 import json
-from unittest.mock import create_autospec, Mock
+from unittest.mock import Mock
 
 import pytest
+from conftest import sdk_fake
 from fulcra_api.core import FulcraAPI
 from fulcra_api.connections import CHANNEL_FIELDS
 
@@ -17,7 +18,7 @@ from test_mentions import LIST_ITEM
                                                 ("2025-11-25", "2025-11-25"),
                                                 ("2026-07-28", "2025-11-25")])
 async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requested, negotiated):
-    fake = create_autospec(FulcraAPI, instance=True)
+    fake = sdk_fake(FulcraAPI)
     fake.get_fulcra_userid.return_value = "synthetic-own"
     fake.v1_catalog.return_value = [{
         "id": "Event/synthetic", "name": "Connection", "api_version": "v1",
@@ -28,7 +29,7 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
     fake.v1_catalog_schema.return_value = {'type':'object', **CHANNEL_FIELDS}
     fake.get_shared_datasets.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
     authorize("mcp_other", upstream="synthetic-other-token")
-    other = create_autospec(FulcraAPI, instance=True)
+    other = sdk_fake(FulcraAPI)
     other.get_fulcra_userid.return_value = "synthetic-other"
     other.v1_catalog.return_value = []
     other.get_datashares.return_value = []

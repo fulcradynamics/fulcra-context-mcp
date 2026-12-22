@@ -5,7 +5,6 @@ from copy import deepcopy
 import pytest
 
 from conftest import FAKE_USER_ID
-from fulcra_mcp import tools
 
 PEER = '00000000-0000-0000-0000-000000000002'
 OTHER = '00000000-0000-0000-0000-000000000003'
@@ -24,7 +23,7 @@ def backend(fake_fulcra, monkeypatch):
         fulcra_data_types=[OUTBOX], permissions=[dict(allowed_fulcra_userid=PEER)], group_permissions=[])]
     fake_fulcra.validate_records.return_value = []
     rows = []
-    monkeypatch.setattr(tools.records, 'get_records', lambda api, entry, start, end: deepcopy(rows))
+    fake_fulcra.records.get.side_effect = lambda entry, start, end: deepcopy(rows)
     def write(target, data, version, *, delivery=None):
         assert target == OUTBOX and version == 'v1'
         assert delivery == 'immediate'
@@ -125,7 +124,7 @@ async def test_uncertainty_never_claims_posted_or_delivered(call, backend, monke
             value = next(reads)
             if isinstance(value, Exception): raise value
             return value
-        monkeypatch.setattr(tools.records, 'get_records', read)
+        fake.records.get.side_effect = read
     result = json.loads(await call('send_agent_contact_message', ARGS))
     assert result['status'] == 'uncertain'
     assert result['peer_acknowledged'] is False

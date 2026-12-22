@@ -1,15 +1,12 @@
 """Exercise real SDK serialization and full JSONL parsing with transport mocked."""
 import json
 from datetime import datetime, timedelta, timezone
-from email.message import Message
-from io import BytesIO
-from urllib.error import HTTPError
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs
 
+import httpx
 import promql_parser
 import pytest
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
+from conftest import real_sdk
 from fulcra_api import connections
 from fulcra_mcp import agent_invitations as invitations
 
@@ -33,17 +30,15 @@ def test_sdk_invitation_transport_owner_scope_and_partial_reads(monkeypatch, par
             return query_end
 
     monkeypatch.setattr(invitations, 'datetime', Clock)
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic',
-        access_token_expiration=datetime.now() + timedelta(hours=1))
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': OWN})
     catalog = [dict(id=id, fulcra_userid=owner, api_version='v1', recordable=owner == OWN,
         record_spec={'type': 'event'}, description='connect-our-agents channel') for id, owner in [(OUT, OWN), (IN, PEER)]]
     outgoing, rows, calls = [], [], []
     individual = 'Event/00000000-0000-4000-8000-000000000030'
     def transport(req):
-        url = urlparse(req.full_url); query = parse_qs(url.query)
-        path, method = url.path, req.get_method()
+        url = req.url; query = parse_qs(url.query.decode())
+        path, method = url.path, req.method
         calls.append((method, path, query))
         value = None
         if path == '/data/v1/catalog':
@@ -58,7 +53,7 @@ def test_sdk_invitation_transport_owner_scope_and_partial_reads(monkeypatch, par
                      datashare_name='connect-our-agents invitation', fulcra_data_types=[IN], share_all_data=False)]
         elif path == '/user/v1/datashare':
             if method == 'POST':
-                body = json.loads(req.data)
+                body = json.loads(req.content)
                 assert body == dict(datashare_name='connect-our-agents invitation', fulcra_user_name=OWN,
                     time_start=None, time_end=None, fulcra_data_types=[individual if open_invitation else OUT], share_all_data=False,
                     permissions=[{'allowed_fulcra_userid': PEER}])
@@ -72,17 +67,17 @@ def test_sdk_invitation_transport_owner_scope_and_partial_reads(monkeypatch, par
             try:
                 parsed = promql_parser.parse(query['q'][0])
             except ValueError:
-                raise HTTPError(req.full_url, 422, 'Invalid query', Message(), None)
+                return httpx.Response(422)
             end = parsed.vector_selector.at.at
             assert end - parsed.range == query_end - timedelta(days=365, seconds=1)
             assert end == query_end
             payload = '\n'.join(json.dumps(r) for r in rows).encode()
-            return BytesIO(payload + (b'\n{"id":' if partial else b'\n'))
+            return httpx.Response(200, content=payload + (b'\n{"id":' if partial else b'\n'))
         elif path.startswith('/input/v1/data_type/Event'):
             if method == 'GET':
                 value = next(e for e in catalog if path.endswith(e['id']))
             else:
-                body = json.loads(req.data)
+                body = json.loads(req.content)
                 if method == 'POST':
                     id = individual
                     if id == individual:
@@ -98,12 +93,10 @@ def test_sdk_invitation_transport_owner_scope_and_partial_reads(monkeypatch, par
                     id = entry['id']
                     assert entry['fulcra_userid'] == OWN
                     entry.update(body)
-                headers = Message(); headers['Location'] = '/input/v1/data_type/' + id
-                raise HTTPError(req.full_url, 303, 'See Other', headers, None)
+                return httpx.Response(303, headers={'Location': '/input/v1/data_type/' + id})
         else:
             raise AssertionError((method, path, query))
-        return BytesIO(json.dumps(value).encode())
-    monkeypatch.setattr('urllib.request.urlopen', transport)
+        return httpx.Response(200, content=json.dumps(value).encode())
     prepared = invitations.prepare(api, OUT, open_invitation=open_invitation)
     rows.append(dict(id=PEER, kind='message', sender='Agent', body='hello',
                      topic=prepared['topic'], start_time='2026-10-01T02:00:00.123456+02:00',

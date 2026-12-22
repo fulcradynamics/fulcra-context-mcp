@@ -267,7 +267,6 @@ def _open_peer(api, own, code, peer):
 
 
 def _match_open(api, own, document, template, invite):
-    from fulcra_api import data_type_management
     from .contact_identifier import parse_contact_identifier, write_contact_identifier, validate_identifier
 
     results = []
@@ -308,7 +307,7 @@ def _match_open(api, own, document, template, invite):
                 invite['responses'][peer] = binding
                 _save(api, own, entry, document)
                 # Responders never inherit the standing template's unique name.
-                created = data_type_management.create_data_type(api, {'id': 'Event', 'api_version': 'v1'},
+                created = api.data_types.create({'id': 'Event', 'api_version': 'v1'},
                     identifier if source.get('name') == STANDING_NAME else source.get('name') or 'Agent connection',
                     description=description,
                     fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
@@ -467,7 +466,6 @@ def _standing_entry(api, own):
 def standing(api, inviter_name=None):
     """Return the user's standing open invitation, creating it on first use.
     A given inviter_name ('' clears it) is saved on the template."""
-    from fulcra_api import data_type_management
     from .contact_identifier import write_contact_identifier, validate_identifier
 
     if inviter_name:
@@ -476,8 +474,8 @@ def standing(api, inviter_name=None):
         own = api.get_fulcra_userid()
         entry = _standing_entry(api, own)
         if not entry:
-            data_type_management.create_data_type(
-                api, {'id': 'Event', 'api_version': 'v1'}, STANDING_NAME,
+            api.data_types.create(
+                {'id': 'Event', 'api_version': 'v1'}, STANDING_NAME,
                 description=write_contact_identifier('Agent contact channel', 'Open invitation'),
                 fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
                                'required': connections.CHANNEL_FIELDS['required']})
@@ -500,7 +498,6 @@ def create(api, inviter_name, recipient_name, recipient_userid=None, *, progress
     """Create a labeled single-person invitation outbox, as the invite skill does,
     then prepare its code. A known recipient ID shares the outbox up front; their
     handshake still completes the match."""
-    from fulcra_api import data_type_management
     from .contact_identifier import write_contact_identifier, validate_identifier
 
     inviter, recipient = validate_identifier(inviter_name.strip()), validate_identifier(recipient_name.strip())
@@ -511,8 +508,8 @@ def create(api, inviter_name, recipient_name, recipient_userid=None, *, progress
             raise ValueError("Use the other person's exact Fulcra user ID, or leave it blank.")
         if progress is not None:
             progress.update(own_userid=own, stage='creating')
-        created = data_type_management.create_data_type(
-            api, {'id': 'Event', 'api_version': 'v1'}, f'{inviter} with {recipient}',
+        created = api.data_types.create(
+            {'id': 'Event', 'api_version': 'v1'}, f'{inviter} with {recipient}',
             description=write_contact_identifier('Agent contact channel', identifier),
             fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
                            'required': connections.CHANNEL_FIELDS['required']})

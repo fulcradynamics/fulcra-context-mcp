@@ -4,7 +4,7 @@ import json
 from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
-from fulcra_api.core import FulcraAPI
+from conftest import sdk_backed_by
 
 from fulcra_mcp import tools
 
@@ -13,7 +13,6 @@ OWNER = "00000000-0000-4000-8000-000000000002"
 
 @pytest.mark.parametrize("tool", ["open_file_manager", "list_files"])
 async def test_empty_owned_root_remains_browsable(call, monkeypatch, tool):
-    sdk = FulcraAPI()
     queries = []
 
     def backend(endpoint, query):
@@ -21,7 +20,7 @@ async def test_empty_owned_root_remains_browsable(call, monkeypatch, tool):
         queries.append(query)
         return json.dumps({"folders": [], "files": []})
 
-    monkeypatch.setattr(sdk, "fulcra_api", backend)
+    sdk = sdk_backed_by(backend)
     monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
     text = await call(tool, {"path": "/"})
     assert '"folders": [], "files": []' in text
@@ -38,7 +37,6 @@ async def test_empty_owned_root_remains_browsable(call, monkeypatch, tool):
 @pytest.mark.parametrize("name", ["report.txt", "README"])
 @pytest.mark.parametrize("owner", [OWNER, None])
 async def test_exact_file_metadata_query(call, monkeypatch, tool, name, owner):
-    sdk = FulcraAPI()
     queries = []
 
     def backend(endpoint, query):
@@ -53,7 +51,7 @@ async def test_exact_file_metadata_query(call, monkeypatch, tool, name, owner):
             raise FulcraAPIError(403, "Forbidden", url=endpoint)
         return json.dumps({"folders": [], "files": []})
 
-    monkeypatch.setattr(sdk, "fulcra_api", backend)
+    sdk = sdk_backed_by(backend)
     monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
     text = await call(tool, {"path": f"/shared/{name}", **({"fulcra_userid": owner} if owner else {})})
     assert f'"name": "{name}"' in text
@@ -65,7 +63,6 @@ async def test_exact_file_metadata_query(call, monkeypatch, tool, name, owner):
 @pytest.mark.parametrize("tool", ["open_file_manager", "list_files"])
 @pytest.mark.parametrize("code", [403, 401, 500])
 async def test_denied_browsing_never_changes_owner_or_lists_parent(call, monkeypatch, tool, code):
-    sdk = FulcraAPI()
     queries = []
 
     def backend(endpoint, query):
@@ -77,7 +74,7 @@ async def test_denied_browsing_never_changes_owner_or_lists_parent(call, monkeyp
         )
         raise FulcraAPIError(code, "Denied", url=endpoint)
 
-    monkeypatch.setattr(sdk, "fulcra_api", backend)
+    sdk = sdk_backed_by(backend)
     monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
     text = await call(tool, {"path": "/shared/README", "fulcra_userid": OWNER})
     assert "Showing" not in text
@@ -88,7 +85,6 @@ async def test_denied_browsing_never_changes_owner_or_lists_parent(call, monkeyp
 
 @pytest.mark.parametrize("tool", ["open_file_manager", "list_files"])
 async def test_dotted_directory_stays_a_directory(call, monkeypatch, tool):
-    sdk = FulcraAPI()
     queries = []
 
     def backend(endpoint, query):
@@ -96,7 +92,7 @@ async def test_dotted_directory_stays_a_directory(call, monkeypatch, tool):
         assert query == {"path": "/shared/reports.v1", "state": "uploaded", "fulcra_userid": OWNER}
         return json.dumps({"folders": ["/shared/reports.v1/child"], "files": []})
 
-    monkeypatch.setattr(sdk, "fulcra_api", backend)
+    sdk = sdk_backed_by(backend)
     monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
     text = await call(tool, {"path": "/shared/reports.v1", "fulcra_userid": OWNER})
     assert '"/shared/reports.v1/child"' in text

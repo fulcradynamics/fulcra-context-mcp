@@ -105,7 +105,10 @@ async def test_standard_provider_prepares_ready_to_share_invitation(monkeypatch)
     from fulcra_mcp import tools
     from test_invitation_lifecycle import Account, OWN, PEER
 
+    from conftest import use_sdk_through
+
     api = Account(OWN, {})
+    use_sdk_through(api, records=False)
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     async with Client(tools.tools_mcp) as client:
         result = await client.call_tool('create_agent_invitation', {
@@ -162,7 +165,9 @@ async def test_real_fastmcp_http_endpoint_discovery_and_call(tmp_path, path, mod
     from fulcra_mcp import tools
     from test_invitation_lifecycle import Account, OWN, PEER
     from test_stateless import mcp_client
+    from conftest import use_sdk_through
     api = Account(OWN, {})
+    use_sdk_through(api, records=False)
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     def factory(**kwargs):
         return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), **kwargs)

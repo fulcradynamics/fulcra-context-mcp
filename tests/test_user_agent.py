@@ -1,11 +1,9 @@
 """PLAT-865: the server's Fulcra API requests name fulcra-context-mcp and how it runs."""
 
-import io
-import json
 import time
-import urllib.request
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from fulcra_api.core import FulcraAPI
 from fulcra_api.credentials import FulcraCredentials
@@ -32,19 +30,19 @@ def fresh_creds() -> FulcraCredentials:
     )
 
 
-class FakeResponse(io.BytesIO):
-    status = 200
-
-
 @pytest.fixture
 def sent_user_agents(monkeypatch) -> list[str | None]:
     seen: list[str | None] = []
 
-    def fake_urlopen(req, *args, **kwargs):
-        seen.append(req.get_header("User-agent"))
-        return FakeResponse(json.dumps({}).encode())
+    def api_server(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("User-Agent"))
+        return httpx.Response(200, json={})
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    # Every client the code under test builds gets this network.
+    monkeypatch.setattr(
+        FulcraAPI, "_default_http_client",
+        lambda self: httpx.Client(transport=httpx.MockTransport(api_server)),
+    )
     return seen
 
 
@@ -100,8 +98,6 @@ def test_stdio_requests_carry_the_token(monkeypatch, sent_user_agents, tmp_path)
 
 
 async def test_upload_chunks_carry_the_token(monkeypatch):
-    import httpx
-
     monkeypatch.setattr(settings, "fulcra_environment", "prod")
     sent = []
 

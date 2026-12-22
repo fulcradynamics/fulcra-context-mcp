@@ -55,15 +55,12 @@ async def test_unknown_delivery_rejected(client, fake_fulcra):
 
 @pytest.mark.parametrize('endpoint', ['standard', 'openai', 'claude', 'hermes'])
 async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, endpoint):
-    import datetime
-    import io
     import json
-    import urllib.parse
-    import urllib.request
 
+    import httpx
     from fastmcp import Client
-    from fulcra_api.core import FulcraAPI
-    from fulcra_api.credentials import FulcraCredentials
+
+    from conftest import SYNTHETIC_TOKEN, real_sdk
     from fulcra_mcp.servers.fulcra import create_server
     from fulcra_mcp.servers.openai import create_server as create_openai_server
     from fulcra_mcp.servers.claude import create_server as create_claude_server
@@ -72,18 +69,14 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
     factories = dict(standard=create_server, openai=create_openai_server,
                      claude=create_claude_server, hermes=create_hermes_server)
     _own_channel(fake_fulcra)
-    api = FulcraAPI(credentials=FulcraCredentials(
-        access_token='offline-token',
-        access_token_expiration=datetime.datetime.now() + datetime.timedelta(hours=1),
-    ))
-    fake_fulcra.record_data_type.side_effect = api.record_data_type
     requests = []
 
-    def urlopen(request):
+    def storage(request):
         requests.append(request)
-        return io.BytesIO(b'{"upload_id":"offline-upload"}')
+        return httpx.Response(200, json={"upload_id": "offline-upload"})
 
-    monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+    api = real_sdk(storage)
+    fake_fulcra.record_data_type.side_effect = api.record_data_type
     async with Client(factories[endpoint]()) as client:
         tool = next(t for t in await client.list_tools() if t.name == 'record_data')
         prop = tool.input_schema['properties']['delivery']
@@ -100,10 +93,9 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
             result = await client.call_tool('record_data', args)
             assert not result.is_error
             request = requests[-1]
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
-            assert query == ({'api_version': ['v1']} if delivery == 'batch' else
-                             {'api_version': ['v1'], 'delivery': ['immediate']})
+            assert dict(request.url.params) == ({'api_version': 'v1'} if delivery == 'batch' else
+                                                {'api_version': 'v1', 'delivery': 'immediate'})
             assert request.method == 'POST'
-            assert request.get_header('Authorization') == 'Bearer offline-token'
-            assert json.loads(request.data)['body'] == MESSAGE['body']
+            assert request.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
+            assert json.loads(request.content.splitlines()[0])['body'] == MESSAGE['body']
     assert len(requests) == 3

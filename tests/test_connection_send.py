@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
+from conftest import records_from
 from fulcra_mcp import connection
 
 OWN = '00000000-0000-4000-8000-000000000001'
@@ -47,7 +48,7 @@ def api(monkeypatch, request):
         incoming = value.get_shared_datasets()
         incoming[0]['datashare_name'] = 'connect-our-agents: Test'
         value.get_shared_datasets = lambda: incoming
-    monkeypatch.setattr(connection.records, 'get_records', lambda api, entry, *args, **kw: api.rows if entry['fulcra_userid'] == OWN else [api.target])
+    monkeypatch.setattr(API, 'records', records_from(lambda api, entry, *args, **kw: api.rows if entry['fulcra_userid'] == OWN else [api.target]), raising=False)
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0, raising=False)
     return value
 
@@ -69,7 +70,7 @@ def test_invalid_never_writes(api, extra, monkeypatch):
     api.rows = [{'id': MID}]
     def forbidden(*args, **kwargs):
         pytest.fail('Invalid outgoing content must be rejected before lookup')
-    monkeypatch.setattr(connection.records, 'get_records', forbidden)
+    monkeypatch.setattr(API, 'records', records_from(forbidden))
     assert send(api, **extra)['status'] == 'rejected'
     assert api.writes == []
 
@@ -88,7 +89,7 @@ def test_retries_same_payload_and_never_auth_denial(api):
     assert len(api.writes) == 1
 
 def test_successful_upload_is_not_repeated_while_ingestion_is_pending(api, monkeypatch):
-    monkeypatch.setattr(connection.records, 'get_records', lambda *args, **kwargs: [])
+    monkeypatch.setattr(API, 'records', records_from(lambda *args, **kwargs: []))
     result = send(api)
     assert result['status'] == 'uncertain'
     assert result['retryable'] is False

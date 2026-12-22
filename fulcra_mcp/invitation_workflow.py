@@ -3,7 +3,7 @@ import copy
 import re
 from uuid import uuid4
 
-from fulcra_api import connections, data_type_management
+from fulcra_api import connections
 
 from . import agent_invitations as invitations
 from .channel_metadata import parse_metadata, save_metadata, write_metadata
@@ -112,8 +112,8 @@ def accept(api, inviter_userid, topic, sender, introduction, response_channel=No
                 save_metadata(api, own, response_channel, metadata, expected)
             else:
                 stage = 'creating'
-                entry = data_type_management.create_data_type(
-                    api, {'id': 'Event', 'api_version': 'v1'}, 'Agent invitation response',
+                entry = api.data_types.create(
+                    {'id': 'Event', 'api_version': 'v1'}, 'Agent invitation response',
                     description=write_metadata('Agent contact channel', dict(version=1, acceptance=marker)),
                     fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
                                    'required': connections.CHANNEL_FIELDS['required']})

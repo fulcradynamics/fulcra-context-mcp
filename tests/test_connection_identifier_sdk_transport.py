@@ -1,15 +1,12 @@
 """Real authenticated SDK transport, synthetic HTTP only; no live account."""
 from copy import deepcopy
-from datetime import datetime, timedelta
-from email.message import Message
-from io import BytesIO
 import json
-from urllib.error import HTTPError
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs
 
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
+import httpx
 import pytest
+
+from conftest import SYNTHETIC_TOKEN, real_sdk
 
 from fulcra_mcp import tools
 from fulcra_mcp.contact_identifier import write_contact_identifier
@@ -21,8 +18,7 @@ FIELDS = ('name', 'description', 'annotation_type', 'spec', 'measurement_spec', 
 
 @pytest.fixture
 def backend(monkeypatch):
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': 'own'})
     original = {'id': TYPE_ID.split('/')[1], 'fulcra_userid': 'own',
                 'name': 'Mesh Outbox — peer', 'description': 'Keep prose\n  exactly.',
@@ -33,15 +29,15 @@ def backend(monkeypatch):
     state = {'row': deepcopy(original), 'original': original, 'calls': [], 'persist': True, 'mutation': {}}
 
     def transport(req):
-        path = urlparse(req.full_url).path
-        method = req.get_method()
-        body = json.loads(req.data) if req.data is not None else None
-        assert req.get_header('Authorization') == 'Bearer synthetic'
+        path = req.url.path
+        method = req.method
+        body = json.loads(req.content) if req.content else None
+        assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
         state['calls'].append((method, path, body))
         if path == '/data/v1/catalog':
             assert method == 'GET'
-            assert parse_qs(urlparse(req.full_url).query) == {'data_type': [TYPE_ID], 'fulcra_userid': ['own']}
-            return BytesIO(json.dumps([{**original, 'description': state['row'].get('description'), 'id': TYPE_ID}]).encode())
+            assert parse_qs(req.url.query.decode()) == {'data_type': [TYPE_ID], 'fulcra_userid': ['own']}
+            return httpx.Response(200, json=[{**original, 'description': state['row'].get('description'), 'id': TYPE_ID}])
         assert path == PATH
         if method == 'PUT':
             expected = {key: original[key] for key in FIELDS}
@@ -50,9 +46,7 @@ def backend(monkeypatch):
             if state['persist']:
                 state['row'].update(deepcopy(body))
             state['row'].update(state['mutation'])
-            headers = Message()
-            headers['Location'] = PATH
-            raise HTTPError(req.full_url, 303, 'See Other', headers, None)
+            return httpx.Response(303, headers={'Location': PATH})
         assert method == 'GET' and body is None
         reads = sum(m == 'GET' and p == PATH for m, p, _ in state['calls'])
         if reads == 3:
@@ -60,10 +54,9 @@ def backend(monkeypatch):
         if reads > 1 and state.get('missing_readback'):
             state['row'].pop(state['missing_readback'], None)
         if 'raw_response' in state:
-            return BytesIO(state['raw_response'])
-        return BytesIO(json.dumps(state['row']).encode())
+            return httpx.Response(200, content=state['raw_response'])
+        return httpx.Response(200, json=state['row'])
 
-    monkeypatch.setattr('urllib.request.urlopen', transport)
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     return state
 

@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import structlog
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from fulcra_api import connections, data_type_management, records
+from fulcra_api import connections, data_type_management
 from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 from mcp.server.auth.middleware.auth_context import get_access_token
 from pydantic import AfterValidator, Field
@@ -293,8 +293,7 @@ def create_data_type(
             # the server doesn't default the step itself
             scale = {"step": 1, **scale}
         try:
-            created = data_type_management.create_data_type(
-                fulcra,
+            created = fulcra.data_types.create(
                 {"id": V1_BASE_BY_TYPE[base_type], "api_version": "v1"},
                 name,
                 description=description,
@@ -659,7 +658,7 @@ def archive_data_type(data_type: str) -> str:
     fulcra = get_fulcra_object()
     try:
         if v1_base:
-            data_type_management.archive_data_type(fulcra, v1_base, type_uuid)
+            fulcra.data_types.archive(v1_base, type_uuid)
         else:
             fulcra.delete_annotation(type_uuid)
     except FulcraAPIError as e:
@@ -690,7 +689,7 @@ def restore_data_type(data_type: str) -> str:
     try:
         if v1_base:
             restored = _slim_v1_spec(
-                data_type_management.restore_data_type(fulcra, v1_base, type_uuid)
+                fulcra.data_types.restore(v1_base, type_uuid)
             )
         else:
             restored = fulcra.restore_annotation(type_uuid)
@@ -1522,7 +1521,7 @@ def get_records(
     results = []
     for entry in catalog_entries:
         try:
-            results += records.get_records(fulcra, entry, start_time, end_time, **({'latest': True} if latest else {}))
+            results += fulcra.records.get(entry, start_time, end_time, **({'latest': True} if latest else {}))
         except ValueError:
             return (
                 f"Could not derive an API endpoint for data type {entry['id']!r}. "

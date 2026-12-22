@@ -1,15 +1,12 @@
 import json
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
-from email.message import Message
-from io import BytesIO
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
-from urllib.error import HTTPError
+from urllib.parse import parse_qs
 
+import httpx
 import pytest
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
+from conftest import SYNTHETIC_TOKEN, real_sdk
 from fulcra_api.connections import CHANNEL_FIELDS
 from fulcra_mcp import tools
 from fulcra_mcp.contact_status import parse_status, write_status
@@ -46,8 +43,7 @@ def test_unknown_is_not_clear(description):
 
 @pytest.fixture
 def backend(monkeypatch):
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': OWN})
     original = dict(id=OUT, fulcra_userid=OWN, api_version='v1', recordable=True,
                     name='Connection', description=DESCRIPTION, record_spec={'type': 'event'})
@@ -57,26 +53,24 @@ def backend(monkeypatch):
     monkeypatch.setattr(api, 'get_datashares', lambda: state['shares'])
     monkeypatch.setattr(api, 'v1_catalog_schema', lambda *a: state.get('schema', CHANNEL_FIELDS))
     def transport(req):
-        assert req.get_header('Authorization') == 'Bearer synthetic'
-        path = urlparse(req.full_url).path
-        state['calls'].append((req.get_method(), path))
+        assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
+        path = req.url.path
+        state['calls'].append((req.method, path))
         if path == '/data/v1/catalog':
-            assert req.get_method() == 'GET'
-            assert parse_qs(urlparse(req.full_url).query) == {'data_type':[OUT], 'fulcra_userid':[OWN]}
-            return BytesIO(json.dumps([state['row']]).encode())
+            assert req.method == 'GET'
+            assert parse_qs(req.url.query.decode()) == {'data_type':[OUT], 'fulcra_userid':[OWN]}
+            return httpx.Response(200, content=json.dumps([state['row']]).encode())
         assert path == '/input/v1/data_type/' + OUT
-        if req.get_method() == 'GET':
-            return BytesIO(json.dumps(state['row']).encode())
-        assert req.get_method() == 'PUT'
-        body = json.loads(req.data)
+        if req.method == 'GET':
+            return httpx.Response(200, content=json.dumps(state['row']).encode())
+        assert req.method == 'PUT'
+        body = json.loads(req.content)
         assert list(body) == ['description']
         state['writes'].append(body)
-        if state.get('denied'): raise HTTPError(req.full_url, 403, 'denied', {}, None)
+        if state.get('denied'): return httpx.Response(403)
         if state['persist']: state['row'].update(body)
         state['row'].update(state.get('mutation', {}))
-        headers = Message(); headers['Location'] = path
-        raise HTTPError(req.full_url, 303, 'See Other', headers, None)
-    monkeypatch.setattr('urllib.request.urlopen', transport)
+        return httpx.Response(303, headers={'Location': path})
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     return state
 

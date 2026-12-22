@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
+from conftest import use_sdk_through
 from fulcra_api import connections
 from fulcra_mcp import agent_invitations as invitations
 from fulcra_mcp.channel_metadata import parse_metadata
@@ -55,6 +56,7 @@ def api(monkeypatch):
         return '\n'.join(json.dumps(row) for row in api.rows.get((fulcra_userid, data_type), [])).encode()
     api.fulcra_v1_records.side_effect = record_response
     api.catalog = catalog
+    use_sdk_through(api)
     return api
 
 

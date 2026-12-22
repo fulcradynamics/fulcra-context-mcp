@@ -6,6 +6,7 @@ from fulcra_api.exceptions import FulcraAPIError
 import pytest
 from fulcra_api.connections import CHANNEL_FIELDS
 from fulcra_mcp import connection, mentions, tools
+from conftest import records_from
 from test_connection_send import API, OWN, PEER, OUT, MID
 
 
@@ -27,7 +28,7 @@ def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, st
     api.record_data_type = write
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0)
-    monkeypatch.setattr(connection.records, 'get_records', lambda *a, **kw: [])
+    monkeypatch.setattr(API, 'records', records_from(lambda *a, **kw: []), raising=False)
     result = tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
     assert result['status'] == 'uncertain'
     assert len(writes) == 1

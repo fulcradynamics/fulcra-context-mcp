@@ -157,11 +157,11 @@ async def test_malformed_truncated_or_incomplete_state(fake_fulcra, content):
 
 
 async def test_status_resolves_each_authenticated_request(monkeypatch, fake_fulcra):
-    from unittest.mock import create_autospec
+    from conftest import sdk_fake
     from fulcra_api.core import FulcraAPI
     from fulcra_mcp import tools
     state(fake_fulcra, "2026-10-12T15:00:00Z")
-    other = create_autospec(FulcraAPI, instance=True)
+    other = sdk_fake(FulcraAPI)
     other.get_fulcra_userid.return_value = "other"
     other.list_files.return_value = {"files": [], "folders": []}
     async with Client(mcp) as client:
@@ -173,28 +173,39 @@ async def test_status_resolves_each_authenticated_request(monkeypatch, fake_fulc
 
 
 async def test_real_sdk_uses_authenticated_private_file_transport(monkeypatch):
-    from fulcra_api.core import FulcraAPI
+    import httpx
+
+    from conftest import SYNTHETIC_TOKEN, real_sdk
     from fulcra_mcp import tools
-    fulcra = FulcraAPI()
-    monkeypatch.setattr(fulcra, "get_token_claims", lambda: {"fulcradynamics.com/userid": "me"})
     requests = []
     payload = dict(version=1, account_id="me", agent_name="chatgpt", scope="all",
                    start_time="2026-10-01T00:00:00Z", task_id="task", last_checked=None,
                    pending=[], reported=[])
-    stream = io.BytesIO(('```json\n' + json.dumps(payload) + '\n```').encode())
-    def transport(endpoint, **kwargs):
-        requests.append((endpoint, kwargs))
-        if endpoint == "/input/v1/file_upload":
-            return json.dumps({"files": [{"id": "private-file", "name": "a.md", "path": ROOT.rstrip('/')}], "folders": []})
-        assert endpoint == "/input/v1/file_upload/private-file/download"
-        return stream
-    monkeypatch.setattr(fulcra, "fulcra_api", transport)
+    body = ('```json\n' + json.dumps(payload) + '\n```').encode()
+    closed = []
+
+    class Body(httpx.SyncByteStream):
+        def __iter__(self):
+            yield body
+
+        def close(self):
+            closed.append(True)
+
+    def transport(request):
+        requests.append((request.method, request.url.path, dict(request.url.params),
+                         request.headers.get("Authorization")))
+        if request.url.path == "/input/v1/file_upload":
+            return httpx.Response(200, json={"files": [{"id": "private-file", "name": "a.md", "path": ROOT.rstrip('/')}], "folders": []})
+        assert request.url.path == "/input/v1/file_upload/private-file/download"
+        return httpx.Response(200, stream=Body())
+    fulcra = real_sdk(transport)
+    monkeypatch.setattr(fulcra, "get_token_claims", lambda: {"fulcradynamics.com/userid": "me"})
     monkeypatch.setattr(tools, "get_fulcra_object", lambda: fulcra)
     async with Client(mcp) as client:
         result = (await client.call_tool("get_message_check_status", {})).structured_content
         assert result["status"] == "never_checked"
     assert requests == [
-        ("/input/v1/file_upload", {"query": {"path": ROOT.rstrip('/'), "state": "uploaded"}}),
-        ("/input/v1/file_upload/private-file/download", {"query": {}, "return_http_response": True}),
+        ("GET", "/input/v1/file_upload", {"path": ROOT.rstrip('/'), "state": "uploaded"}, "Bearer " + SYNTHETIC_TOKEN),
+        ("GET", "/input/v1/file_upload/private-file/download", {}, "Bearer " + SYNTHETIC_TOKEN),
     ]
-    assert stream.closed
+    assert closed  # the download was closed

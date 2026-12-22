@@ -1,13 +1,13 @@
 """Exercise the same HTTP/OAuth server as production, with synthetic clients."""
 import json
 from datetime import datetime, timezone
-from unittest.mock import create_autospec
 
 import pytest
+from conftest import sdk_fake
 
 from fulcra_api.core import FulcraAPI
 
-from fulcra_mcp import credentials, tools
+from fulcra_mcp import credentials
 from fulcra_mcp.settings import settings
 from test_stateless import INITIALIZE, mcp_client
 from test_direct_connection_send import ARGS, ENV, GRANT, OUTBOX, PEER
@@ -26,7 +26,7 @@ async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, auth
     clients = {}
     saved = {}
     for owner in owners:
-        fake = create_autospec(FulcraAPI, instance=True)
+        fake = sdk_fake(FulcraAPI)
         fake.get_fulcra_userid.return_value = owner
         fake.resolve_data_type.side_effect = lambda channel, fulcra_userid: [dict(
             id=channel, fulcra_userid=PEER if channel == incoming else owners[0],
@@ -41,9 +41,9 @@ async def test_send_http_auth_and_per_user_isolation(tmp_path, monkeypatch, auth
             saved[owner].extend(rows)
             return {'upload_id': 'synthetic'}
         fake.record_data_type.side_effect = record
+        fake.records.get.side_effect = lambda entry, *args, owner=owner: (
+            [target] if entry['id'] == incoming else list(saved[owner]))
         clients[owner] = fake
-    monkeypatch.setattr(tools.records, 'get_records', lambda api, entry, *args:
-                        [target] if entry['id'] == incoming else list(saved[api.get_fulcra_userid()]))
     monkeypatch.setattr(settings, 'fulcra_environment', 'test')
     # Each owner's MCP token stands for an Auth0 token of the same name.
     monkeypatch.setattr(credentials, '_hosted_api', lambda access_token, expires_at: clients[access_token])

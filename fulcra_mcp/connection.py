@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 
 import jsonschema
-from fulcra_api import connections, records
+from fulcra_api import connections
 
 
 UUID_PATTERN = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
@@ -86,7 +86,7 @@ def owned_connection(api, data_type, peer_userid, expected_peer_userids=None):
 
 def _readback(api, entry, record):
     now = datetime.now(timezone.utc)
-    rows = records.get_records(api, entry, now - timedelta(days=30), now + timedelta(seconds=1))
+    rows = api.records.get(entry, now - timedelta(days=30), now + timedelta(seconds=1))
     return next((row for row in rows if row.get('id') == record['id']), None)
 
 

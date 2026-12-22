@@ -1,12 +1,11 @@
 """Owned metadata updates traverse the real SDK's v1 serialization."""
 import copy
 import json
-from unittest.mock import Mock
 
 import pytest
-from fulcra_api.core import FulcraAPI
+import httpx
 
-from conftest import FAKE_USER_ID
+from conftest import SYNTHETIC_TOKEN, FAKE_USER_ID, real_sdk
 
 TYPE = 'Event/df10403a-2115-4254-9e49-e48ca0af6f5d'
 ENTRY = dict(id=TYPE, fulcra_userid=FAKE_USER_ID, api_version='v1',
@@ -15,22 +14,24 @@ ENTRY = dict(id=TYPE, fulcra_userid=FAKE_USER_ID, api_version='v1',
 
 
 async def test_metadata_uses_real_sdk(call, fake_fulcra, monkeypatch):
-    transport = Mock(return_value=Mock(read=lambda: b'{}'))
-    monkeypatch.setattr('urllib.request.urlopen', transport)
-    sdk = FulcraAPI()
-    sdk.fulcra_credentials = Mock(access_token='synthetic-test-token')
-    sdk.fulcra_credentials.is_expired.return_value = False
+    requests = []
+
+    def api_server(request):
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    sdk = real_sdk(api_server)
     fake_fulcra.update_data_type.side_effect = sdk.update_data_type
     fake_fulcra.v1_catalog.side_effect = [[copy.deepcopy(ENTRY)], [{**ENTRY, 'description': 'new'}]]
     result = json.loads(await call('update_data_type', {
         'data_type': TYPE, 'description': 'new', 'expected_description': 'old'}))
     assert result['verified'] is True
-    transport.assert_called_once()
-    request = transport.call_args.args[0]
-    assert request.selector == '/input/v1/data_type/' + TYPE
+    [request] = requests
+    assert request.url.path == '/input/v1/data_type/' + TYPE
     assert request.method == 'PUT'
-    assert json.loads(request.data) == {'description': 'new'}
-    assert request.get_header('Content-type') == 'application/json'
+    assert json.loads(request.content) == {'description': 'new'}
+    assert request.headers['Content-Type'] == 'application/json'
+    assert request.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
     assert fake_fulcra.v1_catalog.call_count == 2
 
 

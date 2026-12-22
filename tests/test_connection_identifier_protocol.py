@@ -1,16 +1,17 @@
+from conftest import sdk_fake
+
 """Real HTTP MCP auth boundary, synthetic backend only (no live accounts)."""
 import json
-from unittest.mock import create_autospec
 
 from fulcra_api.core import FulcraAPI
+from test_stateless import INITIALIZE, mcp_client
 
 from fulcra_mcp import credentials
 from fulcra_mcp.settings import settings
-from test_stateless import INITIALIZE, mcp_client
 
 
 async def test_contact_identifier_http_auth_and_contract(tmp_path, monkeypatch):
-    fake = create_autospec(FulcraAPI, instance=True)
+    fake = sdk_fake(FulcraAPI)
     fake.get_fulcra_userid.return_value = 'own'
     type_id = 'MomentAnnotation/12345678-1234-4234-8234-123456789abc'
     entry = {'id': type_id, 'fulcra_userid': 'own', 'name': 'Mesh Outbox', 'description': 'Prose'}
