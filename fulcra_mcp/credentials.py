@@ -12,19 +12,23 @@
   credentials, the first tool call starts a device-code login.
 """
 
+import asyncio
 import http.cookiejar
 import os
 import sys
 import threading
+import weakref
 import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 
 import anyio.from_thread
+import anyio.to_thread
 import httpx
 import structlog
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
+from fulcra_api.client import AsyncFulcraAPI
 from fulcra_api.core import FulcraAPI
 from fulcra_api.credentials import FulcraCredentials
 from fulcra_api.credentials_store import CredentialsFile
@@ -68,18 +72,22 @@ def http_client() -> httpx.Client:
     global _http_client
     with _http_client_lock:
         if _http_client is None or _http_client.is_closed:
-            _http_client = httpx.Client(
-                transport=HTTP_TRANSPORT,
-                timeout=httpx.Timeout(
-                    settings.http_timeout_seconds,
-                    connect=min(10.0, settings.http_timeout_seconds),
-                ),
-                follow_redirects=True,  # fulcra-api follows writes' 303s
-                cookies=http.cookiejar.CookieJar(
-                    http.cookiejar.DefaultCookiePolicy(allowed_domains=[])
-                ),
-            )
+            _http_client = httpx.Client(**_http_client_options())
         return _http_client
+
+
+def _http_client_options() -> dict:
+    return {
+        "transport": HTTP_TRANSPORT,
+        "timeout": httpx.Timeout(
+            settings.http_timeout_seconds,
+            connect=min(10.0, settings.http_timeout_seconds),
+        ),
+        "follow_redirects": True,  # fulcra-api follows writes' 303s
+        "cookies": http.cookiejar.CookieJar(
+            http.cookiejar.DefaultCookiePolicy(allowed_domains=[])
+        ),
+    }
 
 
 def close_http_client() -> None:
@@ -96,23 +104,65 @@ def _client(**kwargs) -> FulcraAPI:
     return FulcraAPI(http_client=http_client(), **fulcra_api_kwargs(), **kwargs)
 
 
+# One async client per event loop: a connection pool belongs to the loop it
+# was opened on (the server has one loop; some tests run several).
+_async_http_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def async_http_client() -> httpx.AsyncClient:
+    """``http_client()`` for ``AsyncFulcraAPI``: the same settings (timeout,
+    no cookies, the test transport), shared by every user's async requests
+    on this event loop."""
+    loop = asyncio.get_running_loop()
+    client = _async_http_clients.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(**_http_client_options())
+        _async_http_clients[loop] = client
+    return client
+
+
+async def close_async_http_client() -> None:
+    """Close this event loop's async client, if it has one (at shutdown)."""
+    client = _async_http_clients.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
+class _AsyncFulcraAPI(AsyncFulcraAPI):
+    # AsyncFulcraAPI otherwise opens a blocking client of its own, for login
+    # methods (device flow, authorization code) the server never calls on
+    # it, and never closes it. Token refreshes go through the async client.
+    def _oidc_http_client(self) -> httpx.Client:
+        return http_client()
+
+
+def _async_client(**kwargs) -> AsyncFulcraAPI:
+    return _AsyncFulcraAPI(http_client=async_http_client(), **fulcra_api_kwargs(), **kwargs)
+
+
 # ------------------------------------------------------------------ hosted
 
 
 def _hosted_api(access_token: str, expires_at: float | None) -> FulcraAPI:
     """Return a Fulcra API Client with user credentials from OAuthProxy"""
+    return _client(**_hosted_kwargs(access_token, expires_at))
+
+
+def _hosted_kwargs(access_token: str, expires_at: float | None) -> dict:
     creds = FulcraCredentials(
         access_token=access_token,
         access_token_expiration=(
             datetime.fromtimestamp(expires_at, UTC) if expires_at else None
         ),
     )
-    return _client(
-        oidc_client_id=settings.oidc_client_id,
-        oidc_domain=settings.fulcra_oidc_domain,
-        oidc_audience=settings.fulcra_api,
-        credentials=creds,
-    )
+    return {
+        "oidc_client_id": settings.oidc_client_id,
+        "oidc_domain": settings.fulcra_oidc_domain,
+        "oidc_audience": settings.fulcra_api,
+        "credentials": creds,
+    }
 
 
 def _request_bearer() -> str | None:
@@ -293,3 +343,27 @@ def get_fulcra_object() -> FulcraAPI:
     if token is None:
         raise ToolError(NOT_CONNECTED)
     return _hosted_api(token.token, token.expires_at)
+
+
+async def get_async_fulcra_object() -> AsyncFulcraAPI:
+    """``get_fulcra_object()`` for async tools: an ``AsyncFulcraAPI`` on the
+    shared async HTTP client, with the same credentials.
+
+    Locally, the credentials file is read (and the token renewed if it's
+    expiring) in a worker thread, as for a sync tool; the client gets the
+    file too, so a refresh it needs later is saved for the CLI and the
+    other tools."""
+    if not settings.hosted:
+        sync_api = await anyio.to_thread.run_sync(_stdio_fulcra)
+        return _async_client(
+            credentials=sync_api.fulcra_credentials, credentials_store=credentials_store()
+        )
+    token = get_access_token()
+    if token is None:
+        raise ToolError(NOT_CONNECTED)
+    return _hosted_async_api(token.token, token.expires_at)
+
+
+def _hosted_async_api(access_token: str, expires_at: float | None) -> AsyncFulcraAPI:
+    """``_hosted_api`` for async tools."""
+    return _async_client(**_hosted_kwargs(access_token, expires_at))

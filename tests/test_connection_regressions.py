@@ -68,18 +68,18 @@ def test_mentions_semantic_schema(change):
 
 
 @pytest.mark.parametrize('required', [True, False])
-def test_mentions_exact_schema_keeps_requiredness(monkeypatch, required):
+async def test_mentions_exact_schema_keeps_requiredness(monkeypatch, required):
     entry = dict(id=OUT, name='Connection', fulcra_userid=PEER, description='connect-agents-with-anyone channel')
     exact = projected(CHANNEL_FIELDS)
     if not required:
         exact.pop('required_fields')
-    def get_catalog(**kw):
+    async def get_catalog(**kw):
         return 'Available data types, grouped by compatible tool: ' + json.dumps(catalog(
             entry | exact if kw else entry))
-    def get_shares(**kw): return 'Shares: ' + json.dumps(shares())
+    async def get_shares(**kw): return 'Shares: ' + json.dumps(shares())
     monkeypatch.setattr(mentions, 'get_data_catalog', get_catalog)
     monkeypatch.setattr(mentions, 'list_shares', get_shares)
-    assert list(mentions._discover_threads()) == ([PEER] if required else [])
+    assert list(await mentions._discover_threads()) == ([PEER] if required else [])
 
 
 def test_shared_schema_and_fixture_match_real_sdk_catalog_projection():

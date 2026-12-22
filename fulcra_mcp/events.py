@@ -1,6 +1,5 @@
 """Webhook-only MCP Events, backed by the authenticated webhook API."""
 
-import asyncio
 import base64
 import binascii
 from datetime import datetime, timedelta, timezone
@@ -177,7 +176,7 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def subscribe(self, context, params):
-        catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
+        catalog = await _webhook_json("/input/v1/webhook/events")
         event = next(
             (
                 e
@@ -212,11 +211,9 @@ class WebhookEvents(ServerExtension):
         url = callback_url(params.delivery.url)
         identity = {"url": url, "event": params.name, "arguments": params.arguments}
         subscription_id = (
-            await asyncio.to_thread(
-                _webhook_json, "/input/v1/webhook/id", "POST", identity
-            )
+            await _webhook_json("/input/v1/webhook/id", "POST", identity)
         )["id"]
-        owner = await asyncio.to_thread(tools.get_fulcra_object().get_fulcra_userid)
+        owner = (await tools.get_async_fulcra_object()).get_fulcra_userid()
         try:
             await callback_verification.verify(owner, subscription_id, url, secret)
         except callback_verification.CallbackError as error:
@@ -225,8 +222,7 @@ class WebhookEvents(ServerExtension):
                 message="Callback verification failed.",
                 data={"reason": error.reason},
             ) from None
-        subscription = await asyncio.to_thread(
-            _webhook_json,
+        subscription = await _webhook_json(
             "/input/v1/webhook",
             "POST",
             {
@@ -246,8 +242,8 @@ class WebhookEvents(ServerExtension):
 
     @protocol_errors
     async def unsubscribe(self, context, params):
-        api = tools.get_fulcra_object()
-        owner = await asyncio.to_thread(api.get_fulcra_userid)
+        api = await tools.get_async_fulcra_object()
+        owner = api.get_fulcra_userid()
         try:
             arguments = normalized_arguments(params.arguments, owner)
         except (TypeError, ValueError):
@@ -255,7 +251,7 @@ class WebhookEvents(ServerExtension):
                 code=-32602, message="Invalid event filter arguments."
             ) from None
         url = callback_url(params.delivery.url)
-        subscriptions = await asyncio.to_thread(_webhook_json, "/input/v1/webhook")
+        subscriptions = await _webhook_json("/input/v1/webhook")
         subscription = next(
             (
                 s
@@ -273,14 +269,12 @@ class WebhookEvents(ServerExtension):
                 message="Subscription not found.",
                 data={"kind": "subscription"},
             )
-        await asyncio.to_thread(
-            api.fulcra_api, "/input/v1/webhook/" + subscription["id"], method="DELETE"
-        )
+        await api.fulcra_api("/input/v1/webhook/" + subscription["id"], method="DELETE")
         return result(context)
 
     @protocol_errors
     async def list_events(self, context, params):
-        catalog = await asyncio.to_thread(_webhook_json, "/input/v1/webhook/events")
+        catalog = await _webhook_json("/input/v1/webhook/events")
         return result(
             context,
             events=[
