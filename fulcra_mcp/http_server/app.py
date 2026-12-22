@@ -11,6 +11,7 @@ from pydantic import AnyHttpUrl
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 
+from .. import file_transfer
 from ..oauth import oauth_provider
 from ..servers.claude import CLAUDE_MCP_PATH
 from ..servers.hermes import HERMES_MCP_PATH
@@ -109,6 +110,7 @@ def create(servers: dict[str, FastMCP]) -> FastAPI:
     async def lifespan(app: FastAPI):
         try:
             async with AsyncExitStack() as stack:
+                stack.push_async_callback(file_transfer.close_storage_client)
                 for asgi_app in asgi_apps.values():
                     await stack.enter_async_context(asgi_app.lifespan(app))
                 yield

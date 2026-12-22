@@ -3,6 +3,7 @@ import base64
 import codecs
 from datetime import datetime
 import functools
+import inspect
 import json
 import re
 import secrets
@@ -47,49 +48,64 @@ def _require_time_zone(dt: datetime) -> datetime:
 AwareDatetime = Annotated[datetime, AfterValidator(_require_time_zone)]
 
 
+def _http_error_message(e: FulcraAPIError | FulcraRequestError, tool: str) -> str:
+    """The tool response for a failed Fulcra API request."""
+    if isinstance(e, FulcraRequestError):
+        # No response at all: a connection failure or a timeout
+        # (FulcraTimeoutError is a FulcraRequestError).
+        return (
+            f"The Fulcra API did not respond in time ({e}). Try again shortly; "
+            "if the error persists, report it to support@fulcradynamics.com."
+        )
+    detail = e.text[:300].strip() or e.reason or "no details provided"
+    if e.status_code in (401, 403):
+        # Auth rejected by the Fulcra API despite a valid MCP token:
+        # the stored Fulcra credentials are bad. Log it so the rate is
+        # visible (Cloud Run request logs only see the MCP-side 200).
+        token = get_access_token()
+        logger.warning(
+            "fulcra_api_auth_rejected",
+            status=e.status_code,
+            tool=tool,
+            client_id=token.client_id if token else None,
+        )
+        return (
+            f"The Fulcra API rejected this request (HTTP {e.status_code}): {detail}. "
+            "The session may have expired; re-authenticate with Fulcra and try again."
+        )
+    if e.status_code in (400, 404, 409, 422):
+        return (
+            f"The Fulcra API could not process this request (HTTP {e.status_code}): {detail}. "
+            "Check the parameter values (data type IDs come from get_data_catalog; "
+            "times must be ISO 8601 with a UTC offset) and try again."
+        )
+    return (
+        f"The Fulcra API returned an unexpected error (HTTP {e.status_code}): {detail}. "
+        "Try again shortly; if the error persists, report it to support@fulcradynamics.com."
+    )
+
+
 def _friendly_http_errors(func):
     """Convert raw Fulcra API HTTP errors into actionable tool responses;
     an unhandled FulcraAPIError would otherwise surface as an opaque tool
-    failure like "HTTP 422: Unprocessable Entity"."""
+    failure like "HTTP 422: Unprocessable Entity". Wraps sync and async tools."""
+
+    if inspect.iscoroutinefunction(func):
+        @functools.wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            try:
+                return await func(*args, **kwargs)
+            except (FulcraAPIError, FulcraRequestError) as e:
+                return _http_error_message(e, func.__name__)
+
+        return async_wrapper
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         try:
             return func(*args, **kwargs)
-        except FulcraAPIError as e:
-            detail = e.text[:300].strip() or e.reason or "no details provided"
-            if e.status_code in (401, 403):
-                # Auth rejected by the Fulcra API despite a valid MCP token:
-                # the stored Fulcra credentials are bad. Log it so the rate is
-                # visible (Cloud Run request logs only see the MCP-side 200).
-                token = get_access_token()
-                logger.warning(
-                    "fulcra_api_auth_rejected",
-                    status=e.status_code,
-                    tool=func.__name__,
-                    client_id=token.client_id if token else None,
-                )
-                return (
-                    f"The Fulcra API rejected this request (HTTP {e.status_code}): {detail}. "
-                    "The session may have expired; re-authenticate with Fulcra and try again."
-                )
-            if e.status_code in (400, 404, 409, 422):
-                return (
-                    f"The Fulcra API could not process this request (HTTP {e.status_code}): {detail}. "
-                    "Check the parameter values (data type IDs come from get_data_catalog; "
-                    "times must be ISO 8601 with a UTC offset) and try again."
-                )
-            return (
-                f"The Fulcra API returned an unexpected error (HTTP {e.status_code}): {detail}. "
-                "Try again shortly; if the error persists, report it to support@fulcradynamics.com."
-            )
-        except FulcraRequestError as e:
-            # No response at all: a connection failure or a timeout
-            # (FulcraTimeoutError is a FulcraRequestError).
-            return (
-                f"The Fulcra API did not respond in time ({e}). Try again shortly; "
-                "if the error persists, report it to support@fulcradynamics.com."
-            )
+        except (FulcraAPIError, FulcraRequestError) as e:
+            return _http_error_message(e, func.__name__)
 
     return wrapper
 

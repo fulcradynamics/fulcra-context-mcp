@@ -99,12 +99,21 @@ def test_stdio_requests_carry_the_token(monkeypatch, sent_user_agents, tmp_path)
     assert sent_user_agents[0].endswith(f" fulcra-context-mcp/{version()} (stdio)")
 
 
-def test_upload_chunks_carry_the_token(monkeypatch, sent_user_agents):
+async def test_upload_chunks_carry_the_token(monkeypatch):
+    import httpx
+
     monkeypatch.setattr(settings, "fulcra_environment", "prod")
+    sent = []
 
-    ft._put_chunk("https://storage.example/upload", b"abcd", 0, 4)
+    def storage(request):
+        sent.append(request.headers["User-Agent"])
+        return httpx.Response(200)
 
-    assert sent_user_agents == [ua.user_agent()]
+    monkeypatch.setattr(ft, "STORAGE_TRANSPORT", httpx.MockTransport(storage))
+    monkeypatch.setattr(ft, "_storage_clients", ft.weakref.WeakKeyDictionary())
+    await ft._put_chunk("https://storage.example/upload", b"abcd", 0, 4)
+
+    assert sent == [ua.user_agent()]
     assert ua.user_agent().endswith(f"fulcra-context-mcp/{version()} (hosted)")
 
 

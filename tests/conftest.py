@@ -199,6 +199,16 @@ def _sdk_transport(monkeypatch):
 
     monkeypatch.setattr(FulcraAPI, "_default_http_client", default_client)
 
+    # Uploads to storage use their own client (file_transfer.py); a test
+    # that sends one fakes STORAGE_TRANSPORT or _put_chunk.
+    import fulcra_mcp.file_transfer as file_transfer
+
+    def no_storage(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError(f"tests may not reach storage: {request.method} {request.url}", request=request)
+
+    monkeypatch.setattr(file_transfer, "STORAGE_TRANSPORT", httpx.MockTransport(no_storage))
+    monkeypatch.setattr(file_transfer, "_storage_clients", file_transfer.weakref.WeakKeyDictionary())
+
 
 def http_error(code: int, body: bytes = b"", reason: str = "error") -> FulcraAPIError:
     """The error fulcra-api raises for an HTTP error status."""

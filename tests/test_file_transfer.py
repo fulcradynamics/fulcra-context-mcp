@@ -11,6 +11,8 @@ import time
 import anyio
 import pytest
 from fastapi.testclient import TestClient
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
+import httpx
 from openpyxl import Workbook
 
 import fulcra_mcp.file_transfer as ft
@@ -162,7 +164,7 @@ def put_chunks(monkeypatch):
     """Stand in for the storage service: commits every chunk it's given."""
     sent = []
 
-    def fake_put(url, data, start, total):
+    async def fake_put(url, data, start, total):
         sent.append((url, data, start, total))
         return start + len(data)
 
@@ -297,7 +299,10 @@ async def test_an_empty_file_uploads(client, fake_fulcra, put_chunks):
 async def test_someone_elses_upload_is_unknown(client, fake_fulcra, put_chunks, monkeypatch):
     _start(fake_fulcra, 1)
     started = await _structured(client, "start_file_upload", {"path": "/a.bin", "size": 1})
-    monkeypatch.setattr(ft, "current_grant_id", lambda: "another-login")
+    async def another_login():
+        return "another-login"
+
+    monkeypatch.setattr(ft, "request_grant_id", another_login)
 
     result = await client.call_tool(
         "upload_file_chunk",
@@ -308,15 +313,86 @@ async def test_someone_elses_upload_is_unknown(client, fake_fulcra, put_chunks, 
     assert result.is_error and "No upload" in result.content[0].text
 
 
-def test_put_chunk_reads_partial_progress(monkeypatch):
-    import urllib.error
+@pytest.fixture
+def storage(monkeypatch):
+    """Answer the storage client's requests with ``storage.answer(request)``,
+    and record them in ``storage.requests``."""
 
-    def resume_incomplete(request):
-        assert request.get_header("Content-range") == "bytes 0-3/10"
-        raise urllib.error.HTTPError(request.full_url, 308, "Resume", {"Range": "bytes=0-3"}, None)
+    class Storage:
+        requests = []
 
-    monkeypatch.setattr(ft.urllib.request, "urlopen", resume_incomplete)
-    assert ft._put_chunk("https://storage.example/u", b"abcd", 0, 10) == 4
+        @staticmethod
+        def answer(request):
+            return httpx.Response(200)
+
+    def handler(request):
+        Storage.requests.append(request)
+        return Storage.answer(request)
+
+    monkeypatch.setattr(ft, "STORAGE_TRANSPORT", httpx.MockTransport(handler))
+    monkeypatch.setattr(ft, "_storage_clients", ft.weakref.WeakKeyDictionary())
+    Storage.requests = []
+    return Storage
+
+
+async def test_put_chunk_sends_its_range_and_reads_partial_progress(storage):
+    storage.answer = lambda request: httpx.Response(308, headers={"Range": "bytes=0-3"})
+
+    assert await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10) == 4
+    [request] = storage.requests
+    assert request.method == "PUT" and request.content == b"abcd"
+    assert request.headers["Content-Range"] == "bytes 0-3/10"
+    assert request.headers["Content-Length"] == "4"
+    assert request.headers["User-Agent"].startswith("fulcra-")
+    assert "Authorization" not in request.headers  # the URL is the credential
+
+
+async def test_put_chunk_without_a_range_means_nothing_is_stored_yet(storage):
+    storage.answer = lambda request: httpx.Response(308)
+    assert await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10) == 0
+
+
+async def test_put_chunk_reports_a_finished_upload(storage):
+    assert await ft._put_chunk("https://storage.example/u", b"abcd", 6, 10) == 10
+    assert storage.requests[0].headers["Content-Range"] == "bytes 6-9/10"
+
+
+async def test_put_chunk_with_no_data_asks_how_much_arrived(storage):
+    storage.answer = lambda request: httpx.Response(308, headers={"Range": "bytes=0-5"})
+    assert await ft._put_chunk("https://storage.example/u", b"", 6, 10) == 6
+    assert storage.requests[0].headers["Content-Range"] == "bytes */10"
+
+
+async def test_put_chunk_raises_a_refusal_like_fulcra_api_without_the_url(storage):
+    secret_url = "https://storage.example/u?upload_id=secret-session"
+    storage.answer = lambda request: httpx.Response(403, text="signature expired")
+
+    with pytest.raises(FulcraAPIError) as error:
+        await ft._put_chunk(secret_url, b"abcd", 0, 10)
+    assert error.value.status_code == 403 and "signature expired" in str(error.value)
+    assert "secret-session" not in str(error.value) and error.value.url is None
+
+
+async def test_put_chunk_raises_a_timeout_like_fulcra_api_without_the_url(storage):
+    def stall(request):
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    storage.answer = stall
+    with pytest.raises(FulcraTimeoutError) as error:
+        await ft._put_chunk("https://storage.example/u?upload_id=secret-session", b"abcd", 0, 10)
+    assert "secret-session" not in str(error.value)
+
+
+async def test_the_storage_client_is_shared_and_keeps_no_cookies(storage):
+    storage.answer = lambda request: httpx.Response(308, headers={"Set-Cookie": "session=one-user"})
+
+    await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10)
+    await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10)
+
+    assert len(ft._storage_clients) == 1
+    assert "Cookie" not in storage.requests[1].headers
+    await ft.close_storage_client()
+    assert len(ft._storage_clients) == 0
 
 
 # --- download links ----------------------------------------------------------------
@@ -707,7 +783,7 @@ def test_a_link_upload_resends_what_storage_did_not_confirm(link_uploads, monkey
     stored = bytearray()
     calls = []
 
-    def half_put(url, chunk, start, total):
+    async def half_put(url, chunk, start, total):
         # Like storage under load: confirm half of each of the first few
         # requests, then everything.
         calls.append((start, len(chunk)))
@@ -725,7 +801,10 @@ def test_a_link_upload_resends_what_storage_did_not_confirm(link_uploads, monkey
 
 def test_a_link_upload_that_storage_does_not_advance_fails_cleanly(link_uploads, monkeypatch):
     client, token, _ = link_uploads
-    monkeypatch.setattr(ft, "_put_chunk", lambda url, chunk, start, total: start)
+    async def no_progress(url, chunk, start, total):
+        return start
+
+    monkeypatch.setattr(ft, "_put_chunk", no_progress)
 
     response = client.put(f"/files/upload/{token}", content=b"abc")
 
@@ -795,12 +874,15 @@ async def test_a_body_that_disagrees_with_its_length_is_refused(
 def test_a_failed_upload_can_be_retried_with_the_same_link(link_uploads, monkeypatch):
     client, token, sessions = link_uploads
 
-    def broken(url, data, start, total):
-        raise OSError("storage unreachable")
+    async def broken(url, data, start, total):
+        raise FulcraRequestError("storage unreachable")
+
+    async def works(url, data, start, total):
+        return start + len(data)
 
     monkeypatch.setattr(ft, "_put_chunk", broken)
     failed = client.put(f"/files/upload/{token}", content=b"abc")
-    monkeypatch.setattr(ft, "_put_chunk", lambda url, data, start, total: start + len(data))
+    monkeypatch.setattr(ft, "_put_chunk", works)
     retried = client.put(f"/files/upload/{token}", content=b"abc")
 
     assert failed.status_code == 502 and "Try again" in failed.text

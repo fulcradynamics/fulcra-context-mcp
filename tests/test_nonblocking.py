@@ -23,22 +23,77 @@ from fulcra_mcp.tools import tools_mcp
 LEAF_SERVERS = [tools_mcp, openai_tools, app_mcp, mentions_mcp, settings_mcp]
 
 
+# Tools that are async def. Each makes no fulcra-api call (that client is
+# sync) and does its other blocking work with anyio.to_thread; see
+# test_async_tools_do_their_blocking_work_off_the_event_loop.
+ASYNC_TOOLS = {"upload_file_chunk"}
+
+
 @pytest.mark.parametrize("server", LEAF_SERVERS, ids=lambda s: s.name)
 async def test_all_registered_tools_run_in_worker_threads(server):
     """Every registered tool must be a sync FunctionTool with run_in_thread=True
     so FastMCP dispatches it to the worker threadpool instead of blocking the
-    event loop on synchronous fulcra-api calls."""
+    event loop on synchronous fulcra-api calls, unless it's in ASYNC_TOOLS."""
     registered = await server.list_tools()
     assert registered
     offenders = []
     for tool in registered:
         if not isinstance(tool, FunctionTool):
             offenders.append(f"{tool.name}: unexpected type {type(tool).__name__}")
+        elif tool.name in ASYNC_TOOLS:
+            if not inspect.iscoroutinefunction(tool.fn):
+                offenders.append(f"{tool.name}: listed in ASYNC_TOOLS but sync")
         elif inspect.iscoroutinefunction(tool.fn):
             offenders.append(f"{tool.name}: async def")
         elif not tool.run_in_thread:
             offenders.append(f"{tool.name}: run_in_thread=False")
     assert offenders == []
+
+
+async def test_async_tools_do_their_blocking_work_off_the_event_loop(fake_fulcra, monkeypatch):
+    """upload_file_chunk reads and writes its upload record in a worker thread,
+    sends the chunk with the async storage client, and never builds the sync
+    Fulcra client on the event loop."""
+    import base64
+
+    import httpx
+
+    from fulcra_mcp import file_transfer as ft
+
+    loop_thread = threading.get_ident()
+    seen = {}
+    for name in ("_load_record", "_save_record"):
+        original = getattr(ft, name)
+
+        def tracked(*args, _original=original, _name=name):
+            seen.setdefault(_name, set()).add(threading.get_ident())
+            return _original(*args)
+
+        monkeypatch.setattr(ft, name, tracked)
+
+    def storage(request):
+        seen.setdefault("put", set()).add(threading.get_ident())
+        return httpx.Response(200)
+
+    monkeypatch.setattr(ft, "STORAGE_TRANSPORT", httpx.MockTransport(storage))
+    fake_fulcra.fulcra_api.return_value = b'{"url": "https://storage.example/u", "file": {}}'
+
+    async with Client(mcp) as client:
+        started = (await client.call_tool("start_file_upload", {"path": "/a.txt", "size": 3})).structured_content
+        real_get_fulcra = tools.get_fulcra_object
+
+        def not_on_the_loop():
+            assert threading.get_ident() != loop_thread, "sync Fulcra client used on the event loop"
+            return real_get_fulcra()
+
+        monkeypatch.setattr(tools, "get_fulcra_object", not_on_the_loop)
+        done = (await client.call_tool("upload_file_chunk", {
+            "upload_id": started["upload_id"], "offset": 0, "data": base64.b64encode(b"abc").decode(),
+        })).structured_content
+
+    assert done["done"]
+    assert seen["put"] == {loop_thread}  # async: no worker thread waits on storage
+    assert loop_thread not in seen["_load_record"] | seen["_save_record"]
 
 
 @pytest.mark.parametrize("server", LEAF_SERVERS, ids=lambda s: s.name)
