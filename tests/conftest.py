@@ -2,11 +2,14 @@ import io
 import os
 import time
 import urllib.error
+import urllib.request
 from unittest.mock import create_autospec
 
+import httpx
 import pytest
 from fastmcp import Client
 from fulcra_api.core import FulcraAPI
+from fulcra_api.exceptions import FulcraAPIError
 
 # Settings are read at import time; force stdio mode so the suite behaves the
 # same regardless of the developer's shell environment.
@@ -163,7 +166,40 @@ def call(client):
     return _call
 
 
-def http_error(code: int, body: bytes = b"", reason: str = "error") -> urllib.error.HTTPError:
-    return urllib.error.HTTPError(
-        "https://api.fulcradynamics.com/data", code, reason, None, io.BytesIO(body)
+_REAL_URLOPEN = urllib.request.urlopen
+
+
+def _urllib_bridge(request: httpx.Request) -> httpx.Response:
+    """Serve an SDK request with whatever ``urllib.request.urlopen`` the test
+    installed, as fulcra-api did before it moved to httpx.
+
+    Temporary, until these tests fake the httpx transport themselves. A test
+    that installed none gets an error rather than the real network."""
+    urlopen = urllib.request.urlopen
+    if urlopen is _REAL_URLOPEN:
+        raise httpx.ConnectError(f"tests may not reach the network: {request.method} {request.url}", request=request)
+    legacy = urllib.request.Request(
+        str(request.url), data=request.content or None, headers=dict(request.headers), method=request.method
     )
+    try:
+        answer = urlopen(legacy)
+    except urllib.error.HTTPError as e:
+        return httpx.Response(e.code, headers=dict(e.headers or {}), content=e.read() or b"", request=request)
+    except FulcraAPIError as e:  # conftest.http_error, raised from a stub
+        return httpx.Response(e.status_code, headers=e.headers, content=e.body, request=request)
+    status = getattr(answer, "status", None) or getattr(answer, "code", None) or 200
+    headers = getattr(answer, "headers", None) or {}
+    return httpx.Response(status, headers=dict(headers), content=answer.read(), request=request)
+
+
+@pytest.fixture(autouse=True)
+def _sdk_transport(monkeypatch):
+    def default_client(self):
+        return httpx.Client(transport=httpx.MockTransport(_urllib_bridge), follow_redirects=True)
+
+    monkeypatch.setattr(FulcraAPI, "_default_http_client", default_client)
+
+
+def http_error(code: int, body: bytes = b"", reason: str = "error") -> FulcraAPIError:
+    """The error fulcra-api raises for an HTTP error status."""
+    return FulcraAPIError(code, reason, body=body, url="https://api.fulcradynamics.com/data")

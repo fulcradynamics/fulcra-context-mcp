@@ -1,6 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
 from fulcra_mcp import connection
@@ -82,7 +82,7 @@ def test_retries_same_payload_and_never_auth_denial(api):
     api.failure = TimeoutError()
     assert send(api)['status'] == 'uncertain'
     assert len(api.writes) == 2 and api.writes[0] == api.writes[1]
-    api.writes = []; api.failure = HTTPError('synthetic', 403, 'denied', {}, None)
+    api.writes = []; api.failure = FulcraAPIError(403, 'denied')
     denied = send(api)
     assert denied['status'] == 'rejected' and denied['retryable'] is False
     assert len(api.writes) == 1
@@ -200,13 +200,13 @@ def test_ack_leaves_status_alone(api):
 
 def test_failed_clear_does_not_fail_the_post(api):
     _with_status(api, True)
-    def denied(*args): raise HTTPError('u', 403, 'denied', None, None)
+    def denied(*args): raise FulcraAPIError(403, 'denied')
     api.update_data_type = denied
     result = send(api)
     assert result['status'] == 'posted' and result['status_cleared'] is False
 
 
-@pytest.mark.parametrize('failure', [TimeoutError(), HTTPError('u', 403, 'denied', None, None)])
+@pytest.mark.parametrize('failure', [TimeoutError(), FulcraAPIError(403, 'denied')])
 def test_unconfirmed_or_rejected_send_preserves_status(api, failure):
     _with_status(api, True)
     before = api.description

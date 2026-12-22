@@ -220,12 +220,12 @@ async def test_reuse_empty_response_channel_and_reject_wrong_owner(accounts):
 
 
 async def test_denied_acceptance_send_and_independent_broad_share(accounts, monkeypatch):
-    from urllib.error import HTTPError
+    from fulcra_api.exceptions import FulcraAPIError
     a, b, active = accounts
     a.shares.append(dict(id=str(uuid4()), share_all_data=True, fulcra_data_types=[], permissions=[]))
     def deny(channel, rows, version, *, delivery=None):
         a.writes.append(('send', rows))
-        raise HTTPError('synthetic', 403, 'denied', {}, None)
+        raise FulcraAPIError(403, 'denied')
     monkeypatch.setattr(a, 'record_data_type', deny)
     args = dict(inviter_userid=PEER, topic='handshake ' + 'b'*32, sender='Agent', introduction='Approved hello')
     async with Client(mcp) as client:

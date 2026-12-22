@@ -10,7 +10,7 @@ import secrets
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import RLock
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 
 from fulcra_api import connections
 
@@ -36,9 +36,9 @@ def _diagnostic(exc, stage):
     # Never include exception text, URLs, response bodies, or peer content.
     if isinstance(exc, _EvidenceUnavailable):
         return exc.diagnostic
-    if isinstance(exc, HTTPError):
-        return dict(stage=stage, category='http', http_status=exc.code)
-    if isinstance(exc, OSError):
+    if isinstance(exc, FulcraAPIError):
+        return dict(stage=stage, category='http', http_status=exc.status_code)
+    if isinstance(exc, (FulcraRequestError, OSError)):
         category = 'transport'
     elif isinstance(exc, (ValueError, TypeError, KeyError)):
         category = 'validation'

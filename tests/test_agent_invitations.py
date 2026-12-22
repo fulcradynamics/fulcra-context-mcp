@@ -265,10 +265,10 @@ def test_invalid_record_timestamp_fails_closed(api, stamp):
 
 
 def test_http_history_failure_is_sanitized_and_preserves_prepared_consent(api, caplog):
-    from urllib.error import HTTPError
+    from fulcra_api.exceptions import FulcraAPIError
     code = invitations.prepare(api, OUT)['code']
-    api.fulcra_v1_records.side_effect = HTTPError('https://invalid/' + code, 422,
-        'private body ' + code, {}, None)
+    api.fulcra_v1_records.side_effect = FulcraAPIError(422, 'private body ' + code,
+        body='private body ' + code, url='https://invalid/' + code)
     result = invitations.match(api)
     assert result['diagnostic'] == dict(stage='handshake_history', category='http', http_status=422)
     assert code not in json.dumps(result) + caplog.text
