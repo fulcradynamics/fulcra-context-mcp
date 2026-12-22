@@ -10,6 +10,7 @@ from unittest.mock import create_autospec
 import httpx
 import pytest
 from fastmcp import Client
+from fulcra_api.client import AsyncFulcraAPI
 from fulcra_api.client._namespace import Namespace, operation
 from fulcra_api.core import FulcraAPI
 from fulcra_api.exceptions import FulcraAPIError
@@ -109,7 +110,6 @@ import fulcra_mcp.tools as tools_module  # noqa: E402
 from fulcra_mcp.tools import tools_mcp
 
 
-
 def _operation_stub(name: str, op: operation):
     """A callable with the signature an SDK operation has once bound."""
     signature = inspect.signature(op.steps)
@@ -158,13 +158,42 @@ def sdk_fake(cls):
     return fake
 
 
+class AsyncView:
+    """``fake`` (an ``sdk_fake(FulcraAPI)``) as ``AsyncFulcraAPI`` presents
+    it: what's a coroutine there is awaitable here, and an attribute
+    ``AsyncFulcraAPI`` lacks raises. Calls go to ``fake``'s mocks, so a test
+    sets ``return_value``/``side_effect`` and asserts calls once, whichever
+    client the tool uses; a ``side_effect`` that returns an awaitable is
+    awaited, to make a call wait on the event loop."""
+
+    def __init__(self, fake, cls=AsyncFulcraAPI):
+        self._fake, self._cls = fake, cls
+        self._namespaces = _sdk_namespaces(cls)
+
+    def __getattr__(self, name):
+        attr = inspect.getattr_static(self._cls, name, None)
+        if attr is None and name not in dir(self._cls):
+            raise AttributeError(f"{self._cls.__name__} has no attribute {name!r}")
+        target = getattr(self._fake, name)
+        if name in self._namespaces:
+            return AsyncView(target, self._namespaces[name])
+        if isinstance(attr, operation) or inspect.iscoroutinefunction(attr):
+            async def call(*args, **kwargs):
+                result = target(*args, **kwargs)
+                return await result if inspect.isawaitable(result) else result
+
+            return call
+        return target
+
+
 @pytest.fixture
 def fake_fulcra(monkeypatch):
     """Replace the FulcraAPI object with a mock so tools never hit the network.
 
     The mock is autospec'd against the real client class so a tool that calls a
     method the SDK no longer has (or with the wrong signature) fails here rather
-    than in a user's session.
+    than in a user's session. Async tools get the same mock (see
+    ``_async_follows_sync``).
     """
     fake = sdk_fake(FulcraAPI)
     fake.get_fulcra_userid.return_value = FAKE_USER_ID
@@ -221,6 +250,45 @@ def _no_network(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError(f"tests may not reach the network: {request.method} {request.url}", request=request)
 
 
+def as_async(api):
+    """The ``AsyncFulcraAPI`` counterpart of a sync client a test installed:
+    for a real ``FulcraAPI`` (``real_sdk``), a real async client with its
+    credentials on the same fake transport; for a mock, an ``AsyncView``."""
+    # (an autospec'd fake passes isinstance too)
+    if isinstance(api, FulcraAPI) and not isinstance(api, unittest.mock.NonCallableMock):
+        return AsyncFulcraAPI(
+            credentials=api.fulcra_credentials,
+            http_client=httpx.AsyncClient(transport=api.http_client._transport, follow_redirects=True),
+        )
+    return AsyncView(api)
+
+
+@pytest.fixture(autouse=True)
+def _async_follows_sync(monkeypatch):
+    """Async tools use whatever client a test installed as
+    ``tools.get_fulcra_object`` (``fake_fulcra``, ``real_sdk``, a per-account
+    switch...), so a test needn't install each. Left alone, both are real."""
+    from fulcra_mcp import credentials
+
+    async def get_async_fulcra_object():
+        if tools_module.get_fulcra_object is credentials.get_fulcra_object:
+            return await credentials.get_async_fulcra_object()
+        return as_async(tools_module.get_fulcra_object())
+
+    monkeypatch.setattr(tools_module, "get_async_fulcra_object", get_async_fulcra_object)
+
+    # Likewise the hosted client for a request's token, which protocol tests
+    # replace (``credentials._hosted_api``) to give each user a fake.
+    real_hosted_api, real_hosted_async_api = credentials._hosted_api, credentials._hosted_async_api
+
+    def hosted_async_api(access_token, expires_at):
+        if credentials._hosted_api is real_hosted_api:
+            return real_hosted_async_api(access_token, expires_at)
+        return as_async(credentials._hosted_api(access_token, expires_at))
+
+    monkeypatch.setattr(credentials, "_hosted_async_api", hosted_async_api)
+
+
 @pytest.fixture(autouse=True)
 def _sdk_transport(monkeypatch):
     # A client the code under test builds itself fails rather than reaching
@@ -230,16 +298,22 @@ def _sdk_transport(monkeypatch):
 
     monkeypatch.setattr(FulcraAPI, "_default_http_client", default_client)
 
+    def default_async_client(self):
+        return httpx.AsyncClient(transport=httpx.MockTransport(_no_network), follow_redirects=True)
+
+    monkeypatch.setattr(AsyncFulcraAPI, "_default_http_client", default_async_client)
+
     # The clients credentials.py builds share one HTTP client; a fresh one per
     # test, on the same no-network transport.
-    import fulcra_mcp.credentials as credentials
+    from fulcra_mcp import credentials
 
     monkeypatch.setattr(credentials, "HTTP_TRANSPORT", httpx.MockTransport(_no_network))
     monkeypatch.setattr(credentials, "_http_client", None)
+    monkeypatch.setattr(credentials, "_async_http_clients", credentials.weakref.WeakKeyDictionary())
 
     # Uploads to storage use their own client (file_transfer.py); a test
     # that sends one fakes STORAGE_TRANSPORT or _put_chunk.
-    import fulcra_mcp.file_transfer as file_transfer
+    from fulcra_mcp import file_transfer
 
     monkeypatch.setattr(file_transfer, "STORAGE_TRANSPORT", httpx.MockTransport(_no_network))
     monkeypatch.setattr(file_transfer, "_storage_clients", file_transfer.weakref.WeakKeyDictionary())

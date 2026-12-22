@@ -117,3 +117,61 @@ async def test_the_hosted_app_closes_the_client_at_shutdown():
     async with app.router.lifespan_context(app):
         client = credentials.http_client()
     assert client.is_closed
+
+
+# ------------------------------------------------------------------ async
+
+
+async def hosted_async(user: str):
+    token = _unsigned_jwt({"fulcradynamics.com/userid": user})
+    return credentials._hosted_async_api(token, time.time() + 3600)
+
+
+async def test_async_clients_share_one_async_http_client_and_no_login_client(api_server):
+    a, b = await hosted_async("a"), await hosted_async("b")
+
+    assert a.http_client is b.http_client is credentials.async_http_client()
+    # No blocking client of its own per AsyncFulcraAPI: logins it never runs
+    # would use the shared sync one; refreshes go through the async one.
+    assert a.oidc.http_client is credentials.http_client()
+
+
+async def test_async_client_has_the_sync_clients_settings(monkeypatch):
+    monkeypatch.setattr(settings, "http_timeout_seconds", 45.0)
+    client = credentials.async_http_client()
+    assert client.timeout.read == 45.0 and client.timeout.connect == 10.0
+    assert client.follow_redirects
+
+
+async def test_async_requests_keep_their_own_credentials_and_no_cookies(api_server):
+    import asyncio
+
+    api_server.answer = lambda request: httpx.Response(
+        200, json={}, headers={"Set-Cookie": "session=x; Domain=api.fulcradynamics.com; Path=/"})
+    users = [f"user-{i}" for i in range(20)]
+    clients = [await hosted_async(user) for user in users]
+
+    await asyncio.gather(*(
+        c.fulcra_api("/user/v1alpha1/info", query={"who": u}) for c, u in zip(clients, users)
+    ))
+
+    seen = {r.url.params["who"]: r.headers["Authorization"] for r in api_server.requests}
+    assert seen == {u: "Bearer " + _unsigned_jwt({"fulcradynamics.com/userid": u}) for u in users}
+    assert not any("cookie" in r.headers for r in api_server.requests)
+
+
+async def test_closing_the_async_client_and_a_later_request_opens_another(api_server):
+    first = credentials.async_http_client()
+    await credentials.close_async_http_client()
+    assert first.is_closed
+
+    await (await hosted_async("a")).fulcra_api("/user/v1alpha1/info")
+    assert credentials.async_http_client() is not first and len(api_server.requests) == 1
+
+
+async def test_the_hosted_app_closes_the_async_client_at_shutdown():
+    from fulcra_mcp.http_server.asgi import app
+
+    async with app.router.lifespan_context(app):
+        client = credentials.async_http_client()
+    assert client.is_closed
