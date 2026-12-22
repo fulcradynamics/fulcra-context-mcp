@@ -35,6 +35,9 @@ ASYNC_TOOLS = {
     "list_shares", "create_share", "list_webhooks", "get_webhook_events",
     "create_webhook", "update_webhook", "rotate_webhook_secret", "delete_webhook",
     "get_data_catalog", "search_agent_contacts",
+    "get_sleep", "get_data_updates", "list_files", "delete_file", "restore_file",
+    "archive_data_type", "restore_data_type", "create_data_type", "update_data_type",
+    "delete_share", "leave_group", "create_group", "open_file_manager",
 }
 # Resource templates that are async def, on the same terms.
 ASYNC_TEMPLATES = {"contacts://threads/id-{peer}"}
@@ -141,9 +144,9 @@ async def test_concurrent_tool_calls_overlap_and_do_not_block_event_loop(fake_fu
         loop.call_soon_threadsafe(entered.set)
         # Deadlocks if the two calls serialize on the event loop thread.
         barrier.wait()
-        return {}
+        return []
 
-    fake_fulcra.files.list.side_effect = blocking_listing
+    fake_fulcra.files.resolve.side_effect = blocking_listing
 
     async def heartbeat():
         await asyncio.wait_for(entered.wait(), timeout=2.0)
@@ -151,8 +154,8 @@ async def test_concurrent_tool_calls_overlap_and_do_not_block_event_loop(fake_fu
 
     async with Client(mcp) as client:
         r1, r2, hb_thread = await asyncio.gather(
-            client.call_tool("list_files", {}),
-            client.call_tool("list_files", {}),
+            client.call_tool("read_file", {"path": "/a.txt"}),
+            client.call_tool("read_file", {"path": "/a.txt"}),
             heartbeat(),
         )
 
@@ -202,7 +205,7 @@ async def test_get_fulcra_object_runs_off_the_event_loop(monkeypatch):
     seen = []
 
     fake = MagicMock()
-    fake.files.list.return_value = {}
+    fake.files.resolve.return_value = []
 
     def tracking_get_fulcra():
         seen.append(threading.get_ident())
@@ -211,7 +214,7 @@ async def test_get_fulcra_object_runs_off_the_event_loop(monkeypatch):
     monkeypatch.setattr(tools, "get_fulcra_object", tracking_get_fulcra)
 
     async with Client(mcp) as client:
-        await client.call_tool("list_files", {})
+        await client.call_tool("read_file", {"path": "/a.txt"})
 
     assert len(seen) == 1
     assert seen[0] != loop_thread
@@ -246,9 +249,9 @@ async def test_get_async_fulcra_object_reads_stdio_credentials_off_the_event_loo
     assert api.http_client is credentials.async_http_client()
 
 
-async def test_file_manager_runs_off_the_event_loop_and_mentions_on_it(fake_fulcra, app_capabilities):
-    """open_file_manager (sync) runs in a worker thread; search_agent_contacts
-    (async, on AsyncFulcraAPI) awaits its catalog on the loop."""
+async def test_file_manager_and_mentions_await_on_the_event_loop(fake_fulcra, app_capabilities):
+    """open_file_manager and search_agent_contacts are async (on
+    AsyncFulcraAPI): their API calls are awaited on the loop."""
     loop_thread = threading.get_ident()
     seen = {}
 
@@ -270,5 +273,5 @@ async def test_file_manager_runs_off_the_event_loop_and_mentions_on_it(fake_fulc
         await client.call_tool("open_file_manager", {"path": "/"})
         await client.call_tool("search_agent_contacts", {"query": ""})
 
-    assert seen["files"] != loop_thread
+    assert seen["files"] == loop_thread
     assert seen["catalog"] == loop_thread

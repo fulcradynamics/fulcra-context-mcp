@@ -415,15 +415,18 @@ async def test_flag_off_does_not_consult_shares(call, fake_fulcra):
 async def test_include_shared_does_not_block_the_event_loop(call, fake_fulcra):
     import asyncio
     import threading
-    import time
 
     loop_thread = threading.get_ident()
     seen_threads: list[int] = []
 
     def slow_updates(s, e, fulcra_userid=None):
         seen_threads.append(threading.get_ident())
-        time.sleep(0.05)
-        return {"data_types": {}, "file_changes": []}
+
+        async def answer():  # the async client waits on the loop
+            await asyncio.sleep(0.05)
+            return {"data_types": {}, "file_changes": []}
+
+        return answer()
 
     fake_fulcra.get_fulcra_userid.return_value = ME
     fake_fulcra.shares.list_incoming.return_value = _incoming(PARTNER, PEER2, "3" * 36, "4" * 36)
@@ -444,11 +447,10 @@ async def test_include_shared_does_not_block_the_event_loop(call, fake_fulcra):
     )
     stop.set()
     await task
-    # 5 blocking calls x 50 ms = 250 ms; a blocked loop would tick ~once.
+    # 5 calls x 50 ms = 250 ms; a blocked loop would tick ~once.
     assert ticks >= 10, f"event loop only ticked {ticks} times during the fan-out"
     assert result["peers_checked"] == 4
-    assert loop_thread not in seen_threads, "network calls ran on the event loop thread"
-    assert len(set(seen_threads)) == 1, "peer calls should be sequential in one worker thread"
+    assert set(seen_threads) == {loop_thread}, "async calls need no worker thread"
 
 
 async def test_include_shared_caps_peer_count(call, fake_fulcra):

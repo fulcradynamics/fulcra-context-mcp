@@ -223,7 +223,7 @@ def _slim_v1_spec(spec: dict) -> dict:
 
 @tools_mcp.tool(annotations={"title": "Create Data Type", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def create_data_type(
+async def create_data_type(
     base_type: Literal["event", "metric", "moment", "duration", "boolean", "numeric", "scale"],
     name: str,
     description: str | None = None,
@@ -282,7 +282,7 @@ def create_data_type(
                 + "."
             )
 
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
 
     if base_type in V1_BASE_BY_TYPE:
         if description is None or not description.strip():
@@ -293,7 +293,7 @@ def create_data_type(
             # the server doesn't default the step itself
             scale = {"step": 1, **scale}
         try:
-            created = fulcra.data_types.create(
+            created = await fulcra.data_types.create(
                 {"id": V1_BASE_BY_TYPE[base_type], "api_version": "v1"},
                 name,
                 description=description,
@@ -329,7 +329,7 @@ def create_data_type(
                 return f"default_value {default_value!r} is not a valid number."
 
     try:
-        ann = fulcra.data_types.create_annotation(
+        ann = await fulcra.data_types.create_annotation(
             annotation_type=base_type,
             name=name,
             description=description,
@@ -347,7 +347,7 @@ def create_data_type(
 
 @tools_mcp.tool(annotations={"title": "Update Data Type", "readOnlyHint": False,
                             "destructiveHint": True, "openWorldHint": False, "idempotentHint": False})
-def update_data_type(
+async def update_data_type(
     data_type: str, name: str | None = None, description: str | None = None,
     expected_description: str | None = None,
 ) -> dict:
@@ -372,8 +372,8 @@ def update_data_type(
     base, type_id = parsed
     if base is None or data_type != f'{base}/{type_id}':
         return dict(status='rejected', verified=False, reason='Use the exact canonical catalog ID.')
-    def read_owned():
-        rows = api.catalog.list(data_type=data_type, fulcra_userid=own)
+    async def read_owned():
+        rows = await api.catalog.list(data_type=data_type, fulcra_userid=own)
         if not isinstance(rows, list) or len(rows) != 1:
             raise ValueError('Missing or ambiguous owned type.')
         entry = rows[0]
@@ -385,17 +385,17 @@ def update_data_type(
         return entry
 
     try:
-        api = get_fulcra_object()
+        api = await get_async_fulcra_object()
         own = api.get_fulcra_userid()
-        before = read_owned()
+        before = await read_owned()
         if (expected_description is not None
                 and _catalog_description(before.get('description') or '') != _catalog_description(expected_description)):
             raise ValueError('Description changed; reread before deciding whether to update.')
     except Exception:
         return dict(status='rejected', verified=False, reason='Owned metadata or expected description could not be verified.')
     try:
-        api.data_types.update(base, type_id, changes)
-        after = read_owned()
+        await api.data_types.update(base, type_id, changes)
+        after = await read_owned()
         # Ignore server-maintained timestamps; compare all metadata and schema.
         preserved = ('id', 'fulcra_userid', 'api_version', 'name', 'description',
                      'record_spec', 'deprecated', 'deleted_at', 'recordable', 'tags')
@@ -641,7 +641,7 @@ def _user_defined_type(data_type: str, action: str) -> tuple[str | None, str] | 
 
 @tools_mcp.tool(annotations={"title": "Archive Data Type", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-def archive_data_type(data_type: str) -> str:
+async def archive_data_type(data_type: str) -> str:
     """Archive (soft-delete) a user-defined data type.
 
     The type and its recorded data are recoverable with restore_data_type.
@@ -655,12 +655,12 @@ def archive_data_type(data_type: str) -> str:
     if isinstance(parsed, str):
         return parsed
     v1_base, type_uuid = parsed
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     try:
         if v1_base:
-            fulcra.data_types.archive(v1_base, type_uuid)
+            await fulcra.data_types.archive(v1_base, type_uuid)
         else:
-            fulcra.data_types.delete_annotation(type_uuid)
+            await fulcra.data_types.delete_annotation(type_uuid)
     except FulcraAPIError as e:
         # The server responds 403 for IDs that don't exist or belong to another user.
         if e.status_code in (403, 404):
@@ -675,7 +675,7 @@ def archive_data_type(data_type: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "Restore Data Type", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def restore_data_type(data_type: str) -> str:
+async def restore_data_type(data_type: str) -> str:
     """Restore an archived user-defined data type.
 
     Args:
@@ -685,14 +685,14 @@ def restore_data_type(data_type: str) -> str:
     if isinstance(parsed, str):
         return parsed
     v1_base, type_uuid = parsed
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     try:
         if v1_base:
             restored = _slim_v1_spec(
-                fulcra.data_types.restore(v1_base, type_uuid)
+                await fulcra.data_types.restore(v1_base, type_uuid)
             )
         else:
-            restored = fulcra.data_types.restore_annotation(type_uuid)
+            restored = await fulcra.data_types.restore_annotation(type_uuid)
     except FulcraAPIError as e:
         # The server responds 403 for IDs that don't exist or belong to another user.
         if e.status_code in (403, 404):
@@ -1540,24 +1540,23 @@ async def get_records(
     )
 
 
-def _collect_updates(
+async def _collect_updates(
     fulcra,
     start_time: datetime,
     end_time: datetime,
     fulcra_userid: str | None,
     include_shared: bool,
 ) -> dict:
-    """Blocking part of get_data_updates: own updates plus, optionally, one
-    updates call per user who shares with this one. Sequential on purpose so
-    the shared client never refreshes tokens from two threads at once."""
-    updates = fulcra.data_updates(start_time, end_time, fulcra_userid=fulcra_userid)
+    """get_data_updates' API calls: own updates plus, optionally, one updates
+    call per user who shares with this one, in turn."""
+    updates = await fulcra.data_updates(start_time, end_time, fulcra_userid=fulcra_userid)
     if not include_shared:
         return updates
     # A share the user made to a group they belong to shows up as an
     # incoming group grant from themselves; that is not a peer.
     own = _own_userid(fulcra)
     peers: dict[str, str | None] = {}
-    for grant in fulcra.shares.list_incoming():
+    for grant in await fulcra.shares.list_incoming():
         if grant.get("grant_type") == "self":
             continue
         uid = grant.get("sharing_fulcra_userid")
@@ -1567,7 +1566,7 @@ def _collect_updates(
     shared = {}
     for uid, name in polled:
         try:
-            peer_updates = fulcra.data_updates(start_time, end_time, fulcra_userid=uid)
+            peer_updates = await fulcra.data_updates(start_time, end_time, fulcra_userid=uid)
         except FulcraAPIError as e:
             shared[uid] = {"name": name, "error": f"HTTP {e.status_code}"}
             continue
@@ -1586,7 +1585,7 @@ def _collect_updates(
 
 @tools_mcp.tool(annotations={"title": "Get Data Updates", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def get_data_updates(
+async def get_data_updates(
     start_time: AwareDatetime,
     end_time: AwareDatetime,
     fulcra_userid: str | None = None,
@@ -1625,8 +1624,8 @@ def get_data_updates(
         return err
     if fulcra_userid and include_shared:
         return "Pass either fulcra_userid (one peer) or include_shared=true (all peers), not both."
-    fulcra = get_fulcra_object()
-    updates = _collect_updates(
+    fulcra = await get_async_fulcra_object()
+    updates = await _collect_updates(
         fulcra, start_time, end_time, fulcra_userid, include_shared
     )
     whose = f" in user {fulcra_userid}'s account" if fulcra_userid else ""
@@ -1635,7 +1634,7 @@ def get_data_updates(
 
 @tools_mcp.tool(annotations={"title": "Get Sleep", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def get_sleep(
+async def get_sleep(
     start_time: AwareDatetime,
     end_time: AwareDatetime,
     level: Literal["aggregate", "cycles", "stages"] = "cycles",
@@ -1665,7 +1664,7 @@ def get_sleep(
     """
     if (err := _range_error(start_time, end_time)) is not None:
         return err
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     kwargs: dict[str, Any] = {"fulcra_userid": fulcra_userid}
     if stages is not None:
         kwargs["stages"] = stages
@@ -1674,20 +1673,20 @@ def get_sleep(
     elif level == "aggregate":
         if period is not None:
             kwargs["period"] = period
-        kwargs["tz"] = time_zone or _own_time_zone(fulcra)
+        kwargs["tz"] = time_zone or await _own_time_zone(fulcra)
         query_func = fulcra.sleep_agg_rows
     else:
         query_func = fulcra.sleep_cycles_rows
 
-    rows = query_func(start_time=start_time, end_time=end_time, **kwargs)
+    rows = await query_func(start_time=start_time, end_time=end_time, **kwargs)
     return f"Sleep {level} from {start_time} to {end_time}: " + json.dumps(rows, default=str)
 
 
-def _own_time_zone(fulcra) -> str:
+async def _own_time_zone(fulcra) -> str:
     """The time zone in the user's Fulcra preferences, so daily totals follow
     their days rather than UTC's; UTC if none is set or it can't be read."""
     try:
-        preferences = fulcra.user.info().get("preferences") or {}
+        preferences = (await fulcra.user.info()).get("preferences") or {}
     except Exception:
         logger.warning("user_time_zone_unavailable", exc_info=True)
         return "UTC"
@@ -1942,7 +1941,7 @@ def _not_shared_message(path: str, fulcra_userid: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "List Files", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def list_files(
+async def list_files(
     path: str = "/",
     include_versions: bool = False,
     fulcra_userid: str | None = None,
@@ -1963,11 +1962,11 @@ def list_files(
     Returns:
         A JSON string with "folders" and "files" lists, or a list of versions.
     """
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     path = _file_path(path)
     if include_versions:
         try:
-            versions = fulcra.files.resolve(
+            versions = await fulcra.files.resolve(
                 path, all_versions=True, fulcra_userid=fulcra_userid
             )
         except Exception:
@@ -1977,17 +1976,17 @@ def list_files(
         return f"Versions of {path}, newest first: " + json.dumps(
             [_slim_file(f) for f in versions]
         )
-    result = _list_file_entries(fulcra, path, fulcra_userid)
+    result = await _list_file_entries(fulcra, path, fulcra_userid)
     if isinstance(result, str):
         return result
     whose = f" shared by user {fulcra_userid}" if fulcra_userid else ""
     return f"Files at {path}{whose}: " + json.dumps(result)
 
 
-def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> dict | str:
+async def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> dict | str:
     """Browse folders or resolve an exact file using metadata only."""
     try:
-        listing = fulcra.files.list(path, fulcra_userid=fulcra_userid)
+        listing = await fulcra.files.list(path, fulcra_userid=fulcra_userid)
     except FulcraAPIError as e:
         # A single shared file is not a listable folder; fall through to
         # resolving `path` as a file before concluding nothing is shared.
@@ -2006,7 +2005,7 @@ def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None) -> d
         try:
             result["files"] = [
                 _slim_file(f)
-                for f in fulcra.files.resolve(path, fulcra_userid=fulcra_userid)
+                for f in await fulcra.files.resolve(path, fulcra_userid=fulcra_userid)
             ]
         except Exception:
             if fulcra_userid:
@@ -2232,7 +2231,7 @@ def write_file(
 
 @tools_mcp.tool(annotations={"title": "Delete File", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-def delete_file(path: str) -> str:
+async def delete_file(path: str) -> str:
     """Delete a file stored in the user's Fulcra account.
 
     This is a soft delete: earlier versions of the file are kept and can be
@@ -2242,19 +2241,19 @@ def delete_file(path: str) -> str:
     Args:
         path: The full path of the file to delete.
     """
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     path = _file_path(path)
     try:
-        file_record = fulcra.files.resolve(path)[0]
+        file_record = (await fulcra.files.resolve(path))[0]
     except Exception:
         return f"No file found at {path!r}. Use list_files to see available files."
-    fulcra.files.delete(file_record["id"])
+    await fulcra.files.delete(file_record["id"])
     return f"Deleted {path} (version {file_record['id']})."
 
 
 @tools_mcp.tool(annotations={"title": "Restore File Version", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def restore_file(version_id: str) -> str:
+async def restore_file(version_id: str) -> str:
     """Restore a previous version of a file in the user's Fulcra account.
 
     Args:
@@ -2263,9 +2262,9 @@ def restore_file(version_id: str) -> str:
     Returns:
         A JSON string describing the restored file.
     """
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     try:
-        file_version = fulcra.files.get_version(version_id)
+        file_version = await fulcra.files.get_version(version_id)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return (
@@ -2273,7 +2272,7 @@ def restore_file(version_id: str) -> str:
                 "with include_versions=true to find version IDs."
             )
         raise
-    restored = fulcra.files.restore(file_version["id"])
+    restored = await fulcra.files.restore(file_version["id"])
     full_path = _file_path(file_version["path"], file_version["name"])
     return f"Restored {full_path}: " + json.dumps(_slim_file(restored))
 
@@ -2624,7 +2623,7 @@ async def list_shares(direction: Literal["outgoing", "incoming", "both"] = "both
 
 @tools_mcp.tool(annotations={"title": "Delete Share", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-def delete_share(share_id: str) -> str:
+async def delete_share(share_id: str) -> str:
     """End a share: delete one this user made, revoking every recipient's access,
     or give up one another user shares with this user (they can share again).
 
@@ -2636,25 +2635,25 @@ def delete_share(share_id: str) -> str:
             incoming share's "grant_id".
     """
     wanted = share_id.strip().lower()
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     mine = next(
         (
             s
-            for s in fulcra.shares.list_outgoing()
+            for s in await fulcra.shares.list_outgoing()
             if str(s.get("datashare_id") or "").lower() == wanted
         ),
         None,
     )
     if mine is not None:
         try:
-            fulcra.shares.delete(mine["datashare_id"])
+            await fulcra.shares.delete(mine["datashare_id"])
         except FulcraAPIError as e:
             if e.status_code in (403, 404):
                 return f"Share {share_id!r} is already gone. list_shares lists the current ones."
             raise
         return f"Deleted share {mine['datashare_id']}; its recipients no longer have access."
 
-    incoming = [g for g in fulcra.shares.list_incoming() if g.get("grant_type") != "self"]
+    incoming = [g for g in await fulcra.shares.list_incoming() if g.get("grant_type") != "self"]
     grant = next(
         (g for g in incoming if str(g.get("grant_id") or "").lower() == wanted), None
     )
@@ -2675,7 +2674,7 @@ def delete_share(share_id: str) -> str:
         )
     if grant.get("grant_type") != "user":
         return f"{share_id!r} isn't a share from another user, so there's nothing to give up."
-    fulcra.shares.leave(grant["grant_id"])
+    await fulcra.shares.leave(grant["grant_id"])
     who = grant.get("sharing_fulcra_user_name") or grant.get("sharing_fulcra_userid")
     return (
         f"Gave up the share {grant.get('datashare_name')!r} from {who}; this user no longer "
@@ -2777,7 +2776,7 @@ async def join_group(group_id: str) -> str:
 
 @tools_mcp.tool(annotations={"title": "Leave or Delete Group", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
 @_friendly_http_errors
-def leave_group(group_id: str, delete: bool = False) -> str:
+async def leave_group(group_id: str, delete: bool = False) -> str:
     """Leave a Fulcra group on the user's behalf, at their explicit request.
 
     The user stops sharing the group's data types with its owner and stops
@@ -2789,10 +2788,10 @@ def leave_group(group_id: str, delete: bool = False) -> str:
         group_id: The group, from `get_groups`.
         delete: Delete the group for everyone (owner only) instead of leaving it.
     """
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     if delete:
         try:
-            fulcra.groups.delete(group_id)
+            await fulcra.groups.delete(group_id)
         except FulcraAPIError as e:
             if msg := _group_http_error(e, group_id):
                 return msg
@@ -2805,7 +2804,7 @@ def leave_group(group_id: str, delete: bool = False) -> str:
         return f"Deleted group {group_id}; its members no longer belong to it."
     try:
         # The server also returns success when the user was not a member.
-        fulcra.groups.leave(group_id)
+        await fulcra.groups.leave(group_id)
     except FulcraAPIError as e:
         if msg := _group_http_error(e, group_id):
             return msg
@@ -2815,7 +2814,7 @@ def leave_group(group_id: str, delete: bool = False) -> str:
 
 @tools_mcp.tool(annotations={"title": "Create Group", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})
 @_friendly_http_errors
-def create_group(
+async def create_group(
     title: str,
     description: str,
     responsible_entity: str,
@@ -2850,9 +2849,9 @@ def create_group(
         return err
     if (time_start or time_end) and not data_types:
         return "time_start/time_end only apply to groups that collect data_types."
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     if data_types:
-        valid_ids = {e["id"] for e in fulcra.catalog.list()}
+        valid_ids = {e["id"] for e in await fulcra.catalog.list()}
         invalid = [
             dt for dt in data_types
             if dt not in valid_ids and dt not in GROUP_EXTRA_DATA_TYPES
@@ -2863,7 +2862,7 @@ def create_group(
                 + ", ".join(repr(dt) for dt in invalid)
                 + '. Use IDs from get_data_catalog (or "apple_workouts").'
             )
-    group = fulcra.groups.create(
+    group = await fulcra.groups.create(
         title=title,
         responsible_entity=responsible_entity,
         description=description,
