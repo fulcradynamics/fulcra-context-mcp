@@ -727,7 +727,7 @@ def _recordable_fields(properties: dict) -> list[str]:
 
 @tools_mcp.tool(annotations={"title": "Record Data", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def record_data(
+async def record_data(
     data_type: str,
     value: str | None = None,
     note: str | None = None,
@@ -768,7 +768,7 @@ def record_data(
     Returns:
         Confirmation including the upload ID and the recorded fields.
     """
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
 
     base_type, _, annotation_uuid = data_type.partition("/")
     if annotation_uuid:
@@ -781,7 +781,7 @@ def record_data(
             )
 
     try:
-        entries = fulcra.catalog.list(data_type=data_type)
+        entries = await fulcra.catalog.list(data_type=data_type)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return f"No data type found with ID {data_type!r}. Use get_data_catalog to list available types."
@@ -848,7 +848,7 @@ def record_data(
         record["recorded_at"] = start_time.isoformat()
 
     # Send an error if the user tries to record a field that's not in the schema
-    schema = fulcra.catalog.schema(target_type, api_version)
+    schema = await fulcra.catalog.schema(target_type, api_version)
     declared = schema.get("properties") if isinstance(schema, dict) else None
     if isinstance(declared, dict):
         if unknown := sorted(k for k in record if k not in declared):
@@ -867,11 +867,11 @@ def record_data(
 
     if tags:
         try:
-            record["tags"] = [t["id"] for t in fulcra.tags.create_many(tags)]
+            record["tags"] = [t["id"] for t in await fulcra.tags.create_many(tags)]
         except FulcraAPIError as e:
             return f"Could not resolve tags (HTTP {e.status_code})."
 
-    validation_errors = fulcra.records.validate(target_type, [record], api_version)
+    validation_errors = await fulcra.records.validate(target_type, [record], api_version)
     if validation_errors:
         # every error for the one record, most relevant first
         error_msg = "; ".join(dict.fromkeys(msg for _, msg, _ in validation_errors))
@@ -883,7 +883,7 @@ def record_data(
     if delivery is None:
         delivery = "immediate" if is_v1 else "batch"
     delivery_options = {"delivery": "immediate"} if delivery == "immediate" else {}
-    resp = fulcra.records.upload(target_type, [record], api_version, **delivery_options)
+    resp = await fulcra.records.upload(target_type, [record], api_version, **delivery_options)
     with_id = f" with id {record['id']}" if "id" in record else ""
     return (
         f"Recorded 1 {data_type} record{with_id} (upload ID {resp.get('upload_id')}): "
@@ -898,7 +898,7 @@ MAX_DELETE_RECORDS = 500
 
 @tools_mcp.tool(annotations={"title": "Delete Records", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-def delete_records(data_type: str, record_ids: list[str]) -> str:
+async def delete_records(data_type: str, record_ids: list[str]) -> str:
     """Delete records from one of the user's own v1 data types.
 
     Takes the records' ids, as get_records returns them in each record's `id`
@@ -923,9 +923,9 @@ def delete_records(data_type: str, record_ids: list[str]) -> str:
             return f"Record ids are UUIDs, and {record_id!r} isn't one. get_records lists each record's id."
     ids = list(dict.fromkeys(ids))
 
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     try:
-        entries = fulcra.catalog.list(data_type=data_type)
+        entries = await fulcra.catalog.list(data_type=data_type)
     except FulcraAPIError as e:
         if e.status_code == 404:
             return f"No data type found with ID {data_type!r}. Use get_data_catalog to list available types."
@@ -945,11 +945,11 @@ def delete_records(data_type: str, record_ids: list[str]) -> str:
     # and its base type, as the CLI's `fulcra delete` sends.
     base_type = entry["id"].partition("/")[0]
     deletions = [{"record_id": record_id, "data_type": base_type} for record_id in ids]
-    validation_errors = fulcra.records.validate("DeletedRecord", deletions, "v1")
+    validation_errors = await fulcra.records.validate("DeletedRecord", deletions, "v1")
     if validation_errors:
         error_msg = "; ".join(dict.fromkeys(msg for _, msg, _ in validation_errors))
         return f"Could not delete from {data_type}: {error_msg}."
-    resp = fulcra.records.upload("DeletedRecord", deletions, "v1")
+    resp = await fulcra.records.upload("DeletedRecord", deletions, "v1")
     noun = "record" if len(ids) == 1 else "records"
     return (
         f"Deleting {len(ids)} {noun} from {data_type} (upload ID {resp.get('upload_id')}). "

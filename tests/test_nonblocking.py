@@ -38,6 +38,7 @@ ASYNC_TOOLS = {
     "get_sleep", "get_data_updates", "list_files", "delete_file", "restore_file",
     "archive_data_type", "restore_data_type", "create_data_type", "update_data_type",
     "delete_share", "leave_group", "create_group", "open_file_manager",
+    "record_data", "delete_records",
 }
 # Resource templates that are async def, on the same terms.
 ASYNC_TEMPLATES = {"contacts://threads/id-{peer}"}
