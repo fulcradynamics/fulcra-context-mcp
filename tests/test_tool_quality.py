@@ -3,12 +3,11 @@ actionable error messages, input validation, and response-size guardrails."""
 
 import io
 import json
+from uuid import UUID
 
 import pytest
-from uuid import UUID
-from fastmcp.exceptions import ToolError
-
 from conftest import FAKE_USER_ID, http_error
+from fastmcp.exceptions import ToolError
 
 START = "2026-08-01T00:00:00-07:00"
 END = "2026-08-02T00:00:00-07:00"
@@ -91,7 +90,7 @@ async def test_records_are_truncated_with_notice(call, fake_fulcra):
             "fulcra_userid": FAKE_USER_ID,
         }
     ]
-    fake_fulcra.metric_samples.return_value = [{"n": i} for i in range(2500)]
+    fake_fulcra.records.get.return_value = [{"n": i} for i in range(2500)]
     text = await call(
         "get_records",
         {"data_type": "heart_rate", "start_time": START, "end_time": END},
@@ -357,20 +356,29 @@ USER_TYPE_UUID = "6a0d0d5e-2b7a-4f5c-9c0e-3a3f1b2c4d5e"
     [("MomentAnnotation", "event"), ("NumericAnnotation", "metric")],
 )
 async def test_get_records_reads_user_defined_annotation(
-    call, fake_fulcra, base_type, record_type
+    call, monkeypatch, base_type, record_type
 ):
+    """through the real SDK: the records come from the annotation's own path"""
+    import httpx
+    from conftest import real_sdk
+
+    from fulcra_mcp import tools
+
     type_id = f"{base_type}/{USER_TYPE_UUID}"
-    fake_fulcra.resolve_data_type.return_value = [
-        {
-            "id": type_id,
-            "api_version": "v1alpha1",
-            "record_spec": {"type": record_type},
-            "fulcra_userid": FAKE_USER_ID,
-        }
-    ]
-    fake_fulcra.fulcra_v1alpha1_api_path.return_value = (
-        b'[{"value": 1, "note": "hello"}]'
-    )
+    requests = []
+
+    def api_server(request):
+        requests.append(request)
+        if request.url.path == "/data/v1/catalog":
+            return httpx.Response(200, json=[{
+                "id": type_id,
+                "api_version": "v1alpha1",
+                "record_spec": {"type": record_type},
+                "fulcra_userid": FAKE_USER_ID,
+            }])
+        return httpx.Response(200, json=[{"value": 1, "note": "hello"}])
+
+    monkeypatch.setattr(tools, "get_fulcra_object", lambda: real_sdk(api_server))
     text = await call(
         "get_records",
         {"data_type": type_id, "start_time": START, "end_time": END},
@@ -378,10 +386,10 @@ async def test_get_records_reads_user_defined_annotation(
     payload = json.loads(text[text.index("["):])
     assert payload == [{"value": 1, "note": "hello"}]
 
-    fake_fulcra.resolve_data_type.assert_called_once_with(type_id, fulcra_userid=None)
-    (path, params), _ = fake_fulcra.fulcra_v1alpha1_api_path.call_args
-    assert path == f"{record_type}/{base_type}/{USER_TYPE_UUID}"
-    assert set(params) == {"start_time", "end_time"}
+    catalog, read = requests
+    assert dict(catalog.url.params) == {"data_type": type_id}
+    assert read.url.path.endswith(f"/{record_type}/{base_type}/{USER_TYPE_UUID}")
+    assert set(read.url.params) == {"start_time", "end_time"}
 
 
 async def test_get_records_unknown_type_is_friendly(call, fake_fulcra):
@@ -876,7 +884,7 @@ async def test_create_v1_data_type_requires_a_description(
         args["description"] = description
     text = await call("create_data_type", args)
     assert text == f"base_type='{base_type}' requires a description of what the type tracks."
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -901,7 +909,7 @@ async def test_create_data_type_refuses_options_for_another_base(
         {"base_type": base_type, "name": "X", "description": "d", option: value},
     )
     assert text == message
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
     fake_fulcra.create_annotation.assert_not_called()
 
 
@@ -910,13 +918,20 @@ async def test_create_data_type_refuses_options_for_another_base(
     [{"mood": {"type": "string"}}, {"properties": {}}, {"properties": "mood"}],
     ids=["no-properties", "empty", "not-an-object"],
 )
-async def test_create_v1_data_type_refuses_fields_without_properties(call, fake_fulcra, fields):
+async def test_create_v1_data_type_refuses_fields_without_properties(call, monkeypatch, fields):
+    """the SDK refuses them before sending anything"""
+    from conftest import real_sdk
+
+    from fulcra_mcp import tools
+
+    requests = []
+    monkeypatch.setattr(tools, "get_fulcra_object", lambda: real_sdk(requests.append))
     text = await call(
         "create_data_type",
         {"base_type": "event", "name": "X", "description": "d", "fields": fields},
     )
     assert 'must define the fields to add under "properties"' in text
-    fake_fulcra.create_data_type.assert_not_called()
+    assert requests == []
 
 
 async def test_create_v1_metric_scale_needs_min_and_max(call, fake_fulcra):
@@ -925,11 +940,11 @@ async def test_create_v1_metric_scale_needs_min_and_max(call, fake_fulcra):
         {"base_type": "metric", "name": "X", "description": "d", "scale": {"max": 5}},
     )
     assert text.startswith('scale needs "min" and "max"')
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
 
 
 async def test_create_v1_data_type_surfaces_the_servers_reason(call, fake_fulcra):
-    fake_fulcra.create_data_type.side_effect = http_error(
+    fake_fulcra.data_types.create.side_effect = http_error(
         422, b'{"detail": "record_spec.schema: field \\"value\\" is reserved"}'
     )
     text = await call(
@@ -962,7 +977,7 @@ async def test_create_annotation_data_type_is_unchanged(call, fake_fulcra):
         unit=None,
         scale_labels=None,
     )
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
     assert text.startswith(f"Created data type BooleanAnnotation/{USER_TYPE_UUID}")
 
 
@@ -973,6 +988,8 @@ async def test_built_in_types_cannot_be_archived_or_restored(call, fake_fulcra, 
     assert text.startswith(f"{data_type!r} is not a user-defined data type ID. Built-in types")
     assert "get_data_catalog" in text
     fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.archive.assert_not_called()
+    fake_fulcra.data_types.restore.assert_not_called()
     fake_fulcra.delete_annotation.assert_not_called()
     fake_fulcra.restore_annotation.assert_not_called()
 
@@ -982,6 +999,8 @@ async def test_archive_refuses_a_malformed_v1_id(call, fake_fulcra, tool):
     text = await call(tool, {"data_type": "Event/not-a-uuid"})
     assert "'Event/<uuid>'" in text
     fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.archive.assert_not_called()
+    fake_fulcra.data_types.restore.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -992,7 +1011,8 @@ async def test_archive_refuses_a_malformed_v1_id(call, fake_fulcra, tool):
     ],
 )
 async def test_archive_unknown_v1_id_is_actionable(call, fake_fulcra, tool, message):
-    fake_fulcra.update_data_type.side_effect = http_error(404)
+    method = fake_fulcra.data_types.archive if tool == "archive_data_type" else fake_fulcra.data_types.restore
+    method.side_effect = http_error(404)
     text = await call(tool, {"data_type": f"Metric/{V1_UUID}"})
     assert text.startswith(message)
 
@@ -1000,13 +1020,11 @@ async def test_archive_unknown_v1_id_is_actionable(call, fake_fulcra, tool, mess
 async def test_record_data_reports_every_error_from_strict_validation(call, fake_fulcra):
     """drive the SDK's own validate_records (strict since fulcra-api 0.1.43)
     against the type's schema"""
-    from fulcra_api.core import FulcraAPI
+    from conftest import validate_for_real
 
     type_id = f"Event/{V1_UUID}"
     _v1_type(fake_fulcra, type_id, {**CHECK_IN_SCHEMA, "required": ["mood"]})
-    fake_fulcra.validate_records.side_effect = (
-        lambda *args, **kwargs: FulcraAPI.validate_records(fake_fulcra, *args, **kwargs)
-    )
+    validate_for_real(fake_fulcra)
 
     text = await call(
         "record_data",

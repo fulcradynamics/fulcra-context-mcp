@@ -64,7 +64,7 @@ def _v1_spec(type_id: str, record_spec: dict) -> dict:
 async def test_create_v1_event_data_type(call, fake_fulcra):
     type_id = f"Event/{V1_UUID}"
     fields = {"properties": {"mood": {"type": "string"}}, "required": ["mood"]}
-    fake_fulcra.create_data_type.return_value = _v1_spec(
+    fake_fulcra.data_types.create.return_value = _v1_spec(
         type_id,
         {
             "type": "event",
@@ -82,13 +82,15 @@ async def test_create_v1_event_data_type(call, fake_fulcra):
             "fields": fields,
         },
     )
-    fake_fulcra.create_data_type.assert_called_once_with(
-        "Event",
-        {
-            "name": "Check-in",
-            "description": "How I feel",
-            "record_spec": {"schema": json.dumps(fields)},
-        },
+    fake_fulcra.data_types.create.assert_called_once_with(
+        {"id": "Event", "api_version": "v1"},
+        "Check-in",
+        description="How I feel",
+        unit=None,
+        aggregation=None,
+        scale=None,
+        value_map=None,
+        fields_schema=fields,
     )
     fake_fulcra.create_annotation.assert_not_called()
     assert text.startswith(f"Created data type {type_id}: ")
@@ -100,7 +102,7 @@ async def test_create_v1_event_data_type(call, fake_fulcra):
 
 async def test_create_v1_metric_data_type(call, fake_fulcra):
     type_id = f"Metric/{V1_UUID}"
-    fake_fulcra.create_data_type.return_value = _v1_spec(type_id, {"type": "metric"})
+    fake_fulcra.data_types.create.return_value = _v1_spec(type_id, {"type": "metric"})
     text = await call(
         "create_data_type",
         {
@@ -113,19 +115,16 @@ async def test_create_v1_metric_data_type(call, fake_fulcra):
             "value_map": {"0": "none"},
         },
     )
-    fake_fulcra.create_data_type.assert_called_once_with(
-        "Metric",
-        {
-            "name": "Caffeine",
-            "description": "Caffeine intake",
-            "record_spec": {
-                "unit": "mg",
-                "aggregation": "cumulative",
-                # the server doesn't default the step, so the tool does
-                "scale": {"step": 1, "min": 0, "max": 500},
-                "value_map": {0: "none"},
-            },
-        },
+    fake_fulcra.data_types.create.assert_called_once_with(
+        {"id": "Metric", "api_version": "v1"},
+        "Caffeine",
+        description="Caffeine intake",
+        unit="mg",
+        aggregation="cumulative",
+        # the server doesn't default the step, so the tool does
+        scale={"step": 1, "min": 0, "max": 500},
+        value_map={0: "none"},  # the tool turns JSON's string keys into numbers
+        fields_schema=None,
     )
     assert text.startswith(f"Created data type {type_id}: ")
 
@@ -138,11 +137,10 @@ async def test_archive_and_restore_v1_data_type(
     call, fake_fulcra, base_type, tool, deprecated
 ):
     type_id = f"{base_type}/{V1_UUID}"
-    fake_fulcra.update_data_type.return_value = _v1_spec(type_id, {})
+    method = getattr(fake_fulcra.data_types, "archive" if deprecated else "restore")
+    method.return_value = _v1_spec(type_id, {})
     text = await call(tool, {"data_type": type_id})
-    fake_fulcra.update_data_type.assert_called_once_with(
-        base_type, V1_UUID, {"deprecated": deprecated}
-    )
+    method.assert_called_once_with(base_type, V1_UUID)
     fake_fulcra.delete_annotation.assert_not_called()
     fake_fulcra.restore_annotation.assert_not_called()
     verb = "Archived" if deprecated else "Restored"
@@ -155,6 +153,8 @@ async def test_archive_annotation_data_type(call, fake_fulcra):
     )
     fake_fulcra.delete_annotation.assert_called_once_with(ANN_UUID)
     fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.archive.assert_not_called()
+    fake_fulcra.data_types.restore.assert_not_called()
     assert text.startswith("Archived data type")
 
 

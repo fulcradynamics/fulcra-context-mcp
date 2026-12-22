@@ -1,10 +1,5 @@
 """Webhook tools exercise the real MCP call path with an offline API transport."""
-import datetime
-from email.message import Message
-import io
 import json
-import urllib.error
-import urllib.request
 
 import pytest
 from fastmcp import Client
@@ -163,32 +158,27 @@ async def test_failed_write_does_not_return_generated_secret(call, fake_fulcra, 
     ('rotate_webhook_secret', {'webhook_id': WEBHOOK_ID}, 'PATCH'),
 ])
 async def test_sdk_follows_303_after_write(call, monkeypatch, tool, args, method):
-    from fulcra_api.core import FulcraAPI
-    from fulcra_api.credentials import FulcraCredentials
+    import httpx
+
+    from conftest import SYNTHETIC_TOKEN, real_sdk
     from fulcra_mcp import tools
 
-    api = FulcraAPI(credentials=FulcraCredentials(
-        access_token='offline-token',
-        access_token_expiration=datetime.datetime.now() + datetime.timedelta(hours=1),
-    ))
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     requests = []
 
-    def urlopen(request):
+    def api_server(request):
         requests.append(request)
         if len(requests) == 1:
-            headers = Message()
-            headers['Location'] = f'/input/v1/webhook/{WEBHOOK_ID}'
-            raise urllib.error.HTTPError(request.full_url, 303, 'See Other', headers, io.BytesIO())
-        return io.BytesIO(json.dumps({'id': WEBHOOK_ID}).encode())
+            return httpx.Response(303, headers={'Location': f'/input/v1/webhook/{WEBHOOK_ID}'})
+        return httpx.Response(200, json={'id': WEBHOOK_ID})
 
-    monkeypatch.setattr(urllib.request, 'urlopen', urlopen)
+    api = real_sdk(api_server)
+    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     result = json.loads(await call(tool, args))
     assert result['id'] == WEBHOOK_ID
     assert [request.method for request in requests] == [method, 'GET']
-    assert requests[1].full_url.endswith(f'/input/v1/webhook/{WEBHOOK_ID}')
-    assert requests[1].get_header('Authorization') == 'Bearer offline-token'
-    sent = json.loads(requests[0].data)
+    assert requests[1].url.path == f'/input/v1/webhook/{WEBHOOK_ID}'
+    assert requests[1].headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
+    sent = json.loads(requests[0].content)
     if tool != 'update_webhook':
         assert result['secret'] == sent['secret']
     else:

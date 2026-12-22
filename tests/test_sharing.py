@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from fulcra_api.exceptions import FulcraTimeoutError
 from fastmcp.exceptions import ToolError
 
 from conftest import http_error
@@ -470,7 +471,8 @@ async def test_include_shared_isolates_a_timed_out_peer(call, fake_fulcra):
 
     def updates(s, e, fulcra_userid=None):
         if fulcra_userid == PARTNER:
-            raise TimeoutError("timed out")
+            # what fulcra-api raises when the API doesn't answer in time
+            raise FulcraTimeoutError("timed out")
         return {"data_types": {"HeartRate": 1}, "file_changes": []} if fulcra_userid else {"data_types": {}, "file_changes": []}
 
     fake_fulcra.data_updates.side_effect = updates

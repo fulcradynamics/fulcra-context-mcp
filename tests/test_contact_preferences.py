@@ -168,37 +168,29 @@ async def test_user_can_share_preferences_and_app_then_refuses_them(storage):
 
 
 def test_real_sdk_create_then_update_description(monkeypatch):
-    from datetime import datetime, timedelta
-    from email.message import Message
-    from io import BytesIO
-    from urllib.error import HTTPError
-    from urllib.parse import urlparse
-    from fulcra_api.core import FulcraAPI
-    from fulcra_api.credentials import FulcraCredentials
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic',
-                                               access_token_expiration=datetime.now() + timedelta(hours=1))
+    import httpx
+
+    from conftest import real_sdk
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': OWN})
     monkeypatch.setattr(api, 'get_datashares', lambda: [])
     row = {}
     methods = []
     def transport(req):
-        path = urlparse(req.full_url).path
-        methods.append(req.get_method())
+        path = req.url.path
+        methods.append(req.method)
         if path == '/data/v1/catalog':
-            return BytesIO(json.dumps([row] if row else []).encode())
-        if req.get_method() == 'GET':
-            return BytesIO(json.dumps(row).encode())
-        body = json.loads(req.data)
-        if req.get_method() == 'POST':
+            return httpx.Response(200, content=json.dumps([row] if row else []).encode())
+        if req.method == 'GET':
+            return httpx.Response(200, content=json.dumps(row).encode())
+        body = json.loads(req.content)
+        if req.method == 'POST':
             assert path == '/input/v1/data_type/Event'
             row.update(id=PREFS, fulcra_userid=OWN, api_version='v1', **body)
         else:
             assert path == '/input/v1/data_type/' + PREFS and list(body) == ['description']
             row.update(body)
-        headers = Message(); headers['Location'] = '/input/v1/data_type/' + PREFS
-        raise HTTPError(req.full_url, 303, 'See Other', headers, None)
-    monkeypatch.setattr('urllib.request.urlopen', transport)
+        return httpx.Response(303, headers={'Location': '/input/v1/data_type/' + PREFS})
     assert policy.update(api, {'acknowledge_messages': False})['acknowledge_messages'] is False
     assert policy.update(api, {'unanswered_days': 4})['acknowledge_messages'] is False
     assert methods.count('POST') == 1 and methods.count('PUT') == 1

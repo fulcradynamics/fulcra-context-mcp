@@ -4,9 +4,7 @@ import json
 
 import jsonschema
 import pytest
-from fulcra_api.core import FulcraAPI
-
-from conftest import FAKE_USER_ID, http_error
+from conftest import FAKE_USER_ID, http_error, validate_for_real
 
 TYPE_UUID = "33333333-1111-4444-8888-123456789012"
 PEER = "22222222-1111-4444-8888-123456789012"
@@ -26,7 +24,7 @@ def configure_schema(fake, base, version, fields):
         **fields,
     }}
     fake.v1_catalog_schema.return_value = schema
-    fake.validate_records.side_effect = lambda *a, **kw: FulcraAPI.validate_records(fake, *a, **kw)
+    validate_for_real(fake)
     fake.record_data_type.return_value = {"upload_id": "audit"}
     fake.create_tags.return_value = [{"id": TYPE_UUID}]
     return type_id
@@ -90,20 +88,34 @@ async def test_v1_replacements_preserve_message_duration_and_metric_values(call,
 
 
 @pytest.mark.parametrize("base", ["Event", "Metric"])
-async def test_v1_peer_records_use_full_id_and_owner(call, fake_fulcra, base):
+async def test_v1_peer_records_use_full_id_and_owner(call, monkeypatch, base):
+    """through the real SDK: the peer's records, by the type's full id"""
+    import httpx
+    from conftest import real_sdk
+
+    from fulcra_mcp import tools
+
     type_id = f"{base}/{TYPE_UUID}"
-    fake_fulcra.resolve_data_type.return_value = [{
-        "id": type_id, "api_version": "v1", "record_spec": {"type": base.lower()},
-        "fulcra_userid": PEER,
-    }]
-    fake_fulcra.fulcra_v1_records.return_value = b'{"note":"hello"}\n'
+    requests = []
+
+    def api_server(request):
+        requests.append(request)
+        if request.url.path == "/data/v1/catalog":
+            return httpx.Response(200, json=[{
+                "id": type_id, "api_version": "v1", "record_spec": {"type": base.lower()},
+                "fulcra_userid": PEER,
+            }])
+        return httpx.Response(200, content=b'{"note":"hello"}\n')
+
+    monkeypatch.setattr(tools, "get_fulcra_object", lambda: real_sdk(api_server))
     text = await call("get_records", {"data_type": type_id, "start_time": START,
                                       "end_time": END, "fulcra_userid": PEER})
     assert '"hello"' in text
-    fake_fulcra.resolve_data_type.assert_called_once_with(type_id, fulcra_userid=PEER)
-    query, = fake_fulcra.fulcra_v1_records.call_args.args
-    assert f'{{__name__="{type_id}"}}[3600s]' in query
-    assert fake_fulcra.fulcra_v1_records.call_args.kwargs["fulcra_userid"] == PEER
+    catalog, read = requests
+    assert dict(catalog.url.params) == {"data_type": type_id, "fulcra_userid": PEER}
+    assert read.url.path == "/data/v1/records"
+    assert f'{{__name__="{type_id}"}}[3600s]' in read.url.params["q"]
+    assert read.url.params["fulcra_userid"] == PEER
 
 
 @pytest.mark.parametrize("tool", ["archive_data_type", "restore_data_type"])
@@ -202,6 +214,8 @@ async def test_malformed_lifecycle_ids_do_not_mutate_types(call, fake_fulcra, to
     text = await call(tool, {"data_type": data_type})
     assert "not a valid ID" in text or "not a user-defined data type ID" in text, text
     fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.archive.assert_not_called()
+    fake_fulcra.data_types.restore.assert_not_called()
     fake_fulcra.delete_annotation.assert_not_called()
     fake_fulcra.restore_annotation.assert_not_called()
 

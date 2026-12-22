@@ -1,13 +1,15 @@
-import io
+import inspect
 import os
+import sys
 import time
-import urllib.error
-import urllib.request
+import typing
+import unittest.mock
 from unittest.mock import create_autospec
 
 import httpx
 import pytest
 from fastmcp import Client
+from fulcra_api.client._namespace import Namespace, operation
 from fulcra_api.core import FulcraAPI
 from fulcra_api.exceptions import FulcraAPIError
 
@@ -107,6 +109,53 @@ from fulcra_mcp.tools import tools_mcp
 
 
 
+def _operation_stub(name: str, op: operation):
+    """A callable with the signature an SDK operation has once bound."""
+    signature = inspect.signature(op.steps)
+
+    def stub(*args, **kwargs): ...
+
+    stub.__name__ = name
+    stub.__signature__ = signature.replace(
+        parameters=list(signature.parameters.values())[1:],
+        return_annotation=inspect.Signature.empty,
+    )
+    return create_autospec(stub)
+
+
+def _sdk_namespaces(cls) -> dict[str, type]:
+    """The client's namespaces (``records``, ``data_types``...) and their classes."""
+    found = {}
+    for name in dir(cls):
+        attr = inspect.getattr_static(cls, name, None)
+        if isinstance(attr, property):
+            hints = typing.get_type_hints(attr.fget, vars(sys.modules[attr.fget.__module__]))
+            returned = typing.get_origin(hints.get("return")) or hints.get("return")
+            if isinstance(returned, type) and issubclass(returned, Namespace):
+                found[name] = returned
+    return found
+
+
+def sdk_fake(cls):
+    """``create_autospec(cls, instance=True)``, with what autospec gets wrong
+    about fulcra-api fixed: its ``operation`` methods (``calendar_events``,
+    ``records.get``...) are callable with their real signatures, and each
+    namespace (``fake.data_types``) is itself an autospec'd fake."""
+    called = inspect.getattr_static(cls, "__call__", None)
+    if isinstance(called, operation):
+        # A callable namespace (``client.tags()``): autospec needs a plain
+        # __call__ to read the signature from.
+        cls = type(cls.__name__, (cls,), {"__call__": called.steps})
+    fake = create_autospec(cls, instance=True)
+    for name in dir(cls):
+        attr = inspect.getattr_static(cls, name, None)
+        if isinstance(attr, operation):
+            setattr(fake, name, _operation_stub(name, attr))
+    for name, namespace in _sdk_namespaces(cls).items():
+        setattr(fake, name, sdk_fake(namespace))
+    return fake
+
+
 @pytest.fixture
 def fake_fulcra(monkeypatch):
     """Replace the FulcraAPI object with a mock so tools never hit the network.
@@ -115,7 +164,7 @@ def fake_fulcra(monkeypatch):
     method the SDK no longer has (or with the wrong signature) fails here rather
     than in a user's session.
     """
-    fake = create_autospec(FulcraAPI, instance=True)
+    fake = sdk_fake(FulcraAPI)
     fake.get_fulcra_userid.return_value = FAKE_USER_ID
     monkeypatch.setattr(tools_module, "get_fulcra_object", lambda: fake)
     return fake
@@ -166,36 +215,16 @@ def call(client):
     return _call
 
 
-_REAL_URLOPEN = urllib.request.urlopen
-
-
-def _urllib_bridge(request: httpx.Request) -> httpx.Response:
-    """Serve an SDK request with whatever ``urllib.request.urlopen`` the test
-    installed, as fulcra-api did before it moved to httpx.
-
-    Temporary, until these tests fake the httpx transport themselves. A test
-    that installed none gets an error rather than the real network."""
-    urlopen = urllib.request.urlopen
-    if urlopen is _REAL_URLOPEN:
-        raise httpx.ConnectError(f"tests may not reach the network: {request.method} {request.url}", request=request)
-    legacy = urllib.request.Request(
-        str(request.url), data=request.content or None, headers=dict(request.headers), method=request.method
-    )
-    try:
-        answer = urlopen(legacy)
-    except urllib.error.HTTPError as e:
-        return httpx.Response(e.code, headers=dict(e.headers or {}), content=e.read() or b"", request=request)
-    except FulcraAPIError as e:  # conftest.http_error, raised from a stub
-        return httpx.Response(e.status_code, headers=e.headers, content=e.body, request=request)
-    status = getattr(answer, "status", None) or getattr(answer, "code", None) or 200
-    headers = getattr(answer, "headers", None) or {}
-    return httpx.Response(status, headers=dict(headers), content=answer.read(), request=request)
+def _no_network(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError(f"tests may not reach the network: {request.method} {request.url}", request=request)
 
 
 @pytest.fixture(autouse=True)
 def _sdk_transport(monkeypatch):
+    # A client the code under test builds itself fails rather than reaching
+    # the Fulcra API; tests that need answers use real_sdk or fake_fulcra.
     def default_client(self):
-        return httpx.Client(transport=httpx.MockTransport(_urllib_bridge), follow_redirects=True)
+        return httpx.Client(transport=httpx.MockTransport(_no_network), follow_redirects=True)
 
     monkeypatch.setattr(FulcraAPI, "_default_http_client", default_client)
 
@@ -203,13 +232,137 @@ def _sdk_transport(monkeypatch):
     # that sends one fakes STORAGE_TRANSPORT or _put_chunk.
     import fulcra_mcp.file_transfer as file_transfer
 
-    def no_storage(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError(f"tests may not reach storage: {request.method} {request.url}", request=request)
-
-    monkeypatch.setattr(file_transfer, "STORAGE_TRANSPORT", httpx.MockTransport(no_storage))
+    monkeypatch.setattr(file_transfer, "STORAGE_TRANSPORT", httpx.MockTransport(_no_network))
     monkeypatch.setattr(file_transfer, "_storage_clients", file_transfer.weakref.WeakKeyDictionary())
 
 
 def http_error(code: int, body: bytes = b"", reason: str = "error") -> FulcraAPIError:
     """The error fulcra-api raises for an HTTP error status."""
     return FulcraAPIError(code, reason, body=body, url="https://api.fulcradynamics.com/data")
+
+
+# --- a real fulcra-api client with a fake network ------------------------------
+
+
+def _unsigned_jwt(claims: dict) -> str:
+    import base64
+    import json
+
+    def part(value: dict) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'none', 'typ': 'JWT'})}.{part(claims)}.synthetic"
+
+
+# The access token real_sdk logs in with: unsigned, naming FAKE_USER_ID.
+SYNTHETIC_TOKEN = _unsigned_jwt({"fulcradynamics.com/userid": FAKE_USER_ID})
+
+
+def real_sdk(handler) -> FulcraAPI:
+    """A real ``FulcraAPI``, logged in with a synthetic token, whose requests
+    ``handler(request: httpx.Request) -> httpx.Response`` answers. Tests that
+    check what the SDK actually sends use it instead of ``fake_fulcra``."""
+    from datetime import UTC, datetime, timedelta
+
+    from fulcra_api.credentials import FulcraCredentials
+
+    return FulcraAPI(
+        credentials=FulcraCredentials(
+            access_token=SYNTHETIC_TOKEN,
+            access_token_expiration=datetime.now(UTC) + timedelta(hours=1),
+        ),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True),
+    )
+
+
+def sdk_answer(result) -> httpx.Response:
+    """The response for what a fake API endpoint returned: JSON for a dict or
+    list, the bytes or text as they are, or an HTTP error for a
+    ``FulcraAPIError`` (returned or raised)."""
+    if isinstance(result, FulcraAPIError):
+        return httpx.Response(result.status_code, content=result.body or b"")
+    if isinstance(result, httpx.Response):
+        return result
+    if isinstance(result, (bytes, str)):
+        return httpx.Response(200, content=result.encode() if isinstance(result, str) else result)
+    return httpx.Response(200, json=result)
+
+
+def sdk_backed_by(backend) -> FulcraAPI:
+    """``real_sdk`` answering with ``backend(path, query)`` (``query`` the
+    request's query parameters as a dict), which may raise ``FulcraAPIError``."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        try:
+            return sdk_answer(backend(request.url.path, dict(request.url.params)))
+        except FulcraAPIError as e:
+            return sdk_answer(e)
+
+    return real_sdk(handle)
+
+
+def records_from(read):
+    """A ``records`` namespace for a hand-written fake client, as a class
+    attribute: ``client.records.get(entry, start, end, ...)`` returns
+    ``read(client, entry, start, end, ...)``."""
+    import types
+
+    return property(lambda client: types.SimpleNamespace(
+        get=lambda entry, *args, **kwargs: read(client, entry, *args, **kwargs)
+    ))
+
+
+def validate_for_real(fake) -> None:
+    """Have ``fake`` (a ``fake_fulcra``) validate records with fulcra-api's
+    own validation, against the schema in ``fake.v1_catalog_schema``."""
+
+    def schema_server(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET" and request.url.path.endswith("/schema"), request.url
+        return httpx.Response(200, json=fake.v1_catalog_schema.return_value)
+
+    sdk = real_sdk(schema_server)
+    fake.validate_records.side_effect = sdk.records.validate
+    fake.records.validate.side_effect = sdk.records.validate
+
+
+def sdk_through(fake) -> FulcraAPI:
+    """A real ``FulcraAPI`` that sends what it builds to ``fake``'s flat
+    methods, for fakes written against them (as fulcra-api's helpers called
+    them before 0.2): creating a v1 data type calls
+    ``fake.create_data_type(base, body)`` and reading v1 records calls
+    ``fake.fulcra_v1_records(query, fulcra_userid=owner)``. The SDK's own
+    request building and validation still run.
+
+    Give a fake the namespaces with ``use_sdk_through``."""
+    import json
+
+    def server(request: httpx.Request) -> httpx.Response:
+        path, params = request.url.path, dict(request.url.params)
+        if request.method == "POST" and path.startswith("/input/v1/data_type/"):
+            base = path.removeprefix("/input/v1/data_type/")
+            return httpx.Response(200, json=fake.create_data_type(base, json.loads(request.content)))
+        if request.method == "GET" and path == "/data/v1/records":
+            answer = fake.fulcra_v1_records(params["q"], fulcra_userid=params.get("fulcra_userid"))
+            return httpx.Response(200, content=answer.encode() if isinstance(answer, str) else answer)
+        raise AssertionError(f"sdk_through has no fake for {request.method} {path}")
+
+    sdk = real_sdk(server)
+    # The owner scope (whose records these are) comes from the fake's account.
+    sdk.get_fulcra_userid = fake.get_fulcra_userid
+    return sdk
+
+
+def use_sdk_through(fake, *, records: bool = True) -> None:
+    """Route ``fake``'s ``data_types.create`` (and ``records.get``, unless
+    ``records`` is false) through ``sdk_through(fake)``. A ``fake_fulcra``
+    keeps its namespace mocks, so calls can still be checked; any other fake
+    gets the real namespaces."""
+    sdk = sdk_through(fake)
+    if isinstance(getattr(fake, "data_types", None), unittest.mock.NonCallableMock):
+        fake.data_types.create.side_effect = sdk.data_types.create
+        if records:
+            fake.records.get.side_effect = sdk.records.get
+    else:
+        fake.data_types = sdk.data_types
+        if records:
+            fake.records = sdk.records
