@@ -428,7 +428,7 @@ def _raising_http_errors(func):
     app=AppConfig(resource_uri=FILE_MANAGER_URI),
 )
 @_friendly_http_errors
-def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
+async def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
     """Show the user a file manager for their Fulcra files, where they can
     upload files from their computer (any type or size, such as spreadsheets)
     and download files. Use it when the user wants to upload or download files.
@@ -438,9 +438,9 @@ def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
         fulcra_userid: Optional file owner. Shared files open read-only;
             access still requires a separate file share.
     """
-    fulcra = tools.get_fulcra_object()
+    fulcra = await tools.get_async_fulcra_object()
     path = _file_path(path)
-    result = tools._list_file_entries(fulcra, path, fulcra_userid)
+    result = await tools._list_file_entries(fulcra, path, fulcra_userid)
     if isinstance(result, str):
         return result
     if fulcra_userid:
