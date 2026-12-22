@@ -19,17 +19,19 @@ a server vary its tool list by client), so their descriptions say what to use
 instead.
 """
 
+import asyncio
 import base64
 import binascii
 import functools
 import hashlib
+import http.cookiejar
+import inspect
 import json
 import mimetypes
 import secrets
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+import weakref
 from pathlib import Path, PurePosixPath
 
 try:
@@ -39,14 +41,16 @@ except ImportError:  # Windows, where only the local stdio server runs
 
 import anyio
 import anyio.to_thread
+import httpx
 import structlog
 from fastmcp.apps.config import AppConfig, ResourceCSP
 from fastmcp.exceptions import ResourceError, ToolError
 from fastmcp.resources import ResourceContent
 from fastmcp.utilities.mime import UI_MIME_TYPE
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
 
 from . import tools, ui_versions
-from .credentials import current_grant_id
+from .credentials import current_grant_id, request_grant_id
 from .file_manager_ui import FILE_MANAGER_BUNDLES, FILE_MANAGER_HTML, FILE_MANAGER_VERSION
 from .settings import settings
 from .tools import _file_path, _friendly_http_errors, _slim_file, tools_mcp
@@ -398,6 +402,16 @@ def _raising_http_errors(func):
     results: the friendly message is raised as a tool error, not returned."""
     friendly = _friendly_http_errors(func)
 
+    if inspect.iscoroutinefunction(func):
+        @functools.wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            result = await friendly(*args, **kwargs)
+            if isinstance(result, str):
+                raise ToolError(result)
+            return result
+
+        return async_wrapper
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         result = friendly(*args, **kwargs)
@@ -462,10 +476,13 @@ def files_prompt(path: str = "/") -> str:
     )
 
 
+NO_ACCOUNT = "This session isn't connected to a Fulcra account."
+
+
 def _require_grant() -> str:
     grant_id = current_grant_id()
     if grant_id is None:
-        raise ToolError("This session isn't connected to a Fulcra account.")
+        raise ToolError(NO_ACCOUNT)
     return grant_id
 
 
@@ -550,33 +567,69 @@ def _create_upload_session(fulcra, path: str, size: int, content_type: str) -> d
     )
 
 
-def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
+# ------------------------------------------------------------ storage uploads
+#
+# A file's bytes go to the resumable-upload URL Fulcra hands out for it, one
+# range at a time. fulcra-api can only send a whole file in one request, so
+# this is done here, with httpx. The URL is presigned: no Fulcra credentials.
+
+STORAGE_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests replace the network
+
+# One client per event loop: a connection pool belongs to the loop it was
+# opened on (the hosted server has one loop; some tests run several).
+_storage_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _storage_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _storage_clients.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            transport=STORAGE_TRANSPORT,
+            timeout=httpx.Timeout(settings.http_timeout_seconds),
+            # Shared by every user's uploads: never keep a cookie.
+            cookies=http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(allowed_domains=[])),
+            headers={"User-Agent": user_agent()},
+        )
+        _storage_clients[loop] = client
+    return client
+
+
+async def close_storage_client() -> None:
+    """Close this event loop's storage client, if it has one (at shutdown)."""
+    client = _storage_clients.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
+async def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
     """Send one chunk of a resumable upload. Returns how many bytes storage has
-    now committed; ``total`` once the upload is complete."""
+    now committed; ``total`` once the upload is complete.
+
+    Raises ``FulcraAPIError`` for a refusal and ``FulcraRequestError`` when
+    storage can't be reached, as fulcra-api does, so callers handle both alike.
+    Neither carries the URL in its message: the URL is the upload's credential."""
     if data:
         content_range = f"bytes {start}-{start + len(data) - 1}/{total}"
     else:
         content_range = f"bytes */{total}"
-    request = urllib.request.Request(
-        url,
-        data=data,
-        method="PUT",
-        headers={
-            "Content-Length": str(len(data)),
-            "Content-Range": content_range,
-            "User-Agent": user_agent(),
-        },
-    )
     try:
-        with urllib.request.urlopen(request):
-            return total
-    except urllib.error.HTTPError as e:
-        if e.code != 308:
-            raise
+        response = await _storage_client().put(url, content=data, headers={"Content-Range": content_range})
+    except httpx.TimeoutException as e:
+        raise FulcraTimeoutError("Storage did not respond in time.", method="PUT") from e
+    except httpx.RequestError as e:
+        raise FulcraRequestError(f"Storage could not be reached ({type(e).__name__}).", method="PUT") from e
+    if response.status_code == 308:
         # 308 Resume Incomplete: Range says what storage has so far.
-        committed = e.headers.get("Range")
-        e.close()
+        committed = response.headers.get("Range")
         return int(committed.rsplit("-", 1)[1]) + 1 if committed else 0
+    if not response.is_success:
+        raise FulcraAPIError(
+            response.status_code, response.reason_phrase, body=response.content[:2000], method="PUT"
+        )
+    return total
 
 
 @tools_mcp.tool(
@@ -587,7 +640,7 @@ def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
     description="Sends one chunk of an upload from the file manager panel.",
 )
 @_raising_http_errors
-def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
+async def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
     """Send the next chunk of an upload begun with start_file_upload, for the
     file manager panel.
 
@@ -601,8 +654,12 @@ def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
         offset: Chunk start, in bytes.
         data: The chunk, base64.
     """
-    grant_id = _require_grant()
-    record = _load_record("uploads", upload_id)
+    # Async, unlike the other tools: it makes no fulcra-api call, only the
+    # chunk's PUT to storage, so no worker thread waits on the network.
+    grant_id = await request_grant_id()
+    if grant_id is None:
+        raise ToolError(NO_ACCOUNT)
+    record = await anyio.to_thread.run_sync(_load_record, "uploads", upload_id)
     if record is None or record["grant_id"] != grant_id:
         raise ToolError(
             f"No upload {upload_id!r} in progress; it may have expired. Start "
@@ -634,7 +691,7 @@ def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
     if not chunk and size:
         raise ToolError("The chunk is empty.")
 
-    committed = _put_chunk(record["url"], chunk, offset, size)
+    committed = await _put_chunk(record["url"], chunk, offset, size)
     if committed >= size:
         result = {
             "upload_id": upload_id,
@@ -648,11 +705,11 @@ def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
         # Kept until the record expires, so a resent last chunk gets this
         # answer again instead of an unknown upload.
         record.update(received=size, done=True, result=result)
-        _save_record("uploads", upload_id, record)
+        await anyio.to_thread.run_sync(_save_record, "uploads", upload_id, record)
         logger.info("file_upload_finished", path=record["path"], size=size)
         return result
     record["received"] = committed
-    _save_record("uploads", upload_id, record)
+    await anyio.to_thread.run_sync(_save_record, "uploads", upload_id, record)
     return {"upload_id": upload_id, "received": committed, "size": size, "done": False}
 
 
@@ -764,7 +821,7 @@ async def _send_link_chunk(url: str, pending: bytearray, count: int, sent: int, 
     """Send the first ``count`` bytes of ``pending``, which starts at byte
     ``sent``. Drops from ``pending`` only what storage confirms, and returns the
     new confirmed offset."""
-    committed = await anyio.to_thread.run_sync(_put_chunk, url, bytes(pending[:count]), sent, total)
+    committed = await _put_chunk(url, bytes(pending[:count]), sent, total)
     if committed >= total:
         pending.clear()
         return total
