@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from fulcra_mcp import tools
-from conftest import SYNTHETIC_TOKEN, FAKE_USER_ID, real_sdk
+from conftest import SYNTHETIC_TOKEN, FAKE_USER_ID, real_sdk, serving
 from test_direct_connection_send import ARGS, ENV, GRANT, OUTBOX, PEER
 
 
@@ -45,7 +45,7 @@ async def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypat
             assert query.get('fulcra_userid', [FAKE_USER_ID]) == [FAKE_USER_ID]
             return httpx.Response(200, content=('\n'.join(json.dumps(r) for r in rows)).encode())
         return httpx.Response(200, json=result)
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     result = await tools.send_agent_contact_message(**ARGS)
     assert result['status'] == 'posted', result
     assert result['peer_acknowledged'] is False

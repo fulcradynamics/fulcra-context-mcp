@@ -5,7 +5,7 @@ import json
 import pytest
 import httpx
 
-from conftest import SYNTHETIC_TOKEN, FAKE_USER_ID, real_sdk
+from conftest import SYNTHETIC_TOKEN, FAKE_USER_ID, real_sdk, awaiting
 
 TYPE = 'Event/df10403a-2115-4254-9e49-e48ca0af6f5d'
 ENTRY = dict(id=TYPE, fulcra_userid=FAKE_USER_ID, api_version='v1',
@@ -21,7 +21,7 @@ async def test_metadata_uses_real_sdk(call, fake_fulcra, monkeypatch):
         return httpx.Response(200, json={})
 
     sdk = real_sdk(api_server)
-    fake_fulcra.data_types.update.side_effect = sdk.data_types.update
+    fake_fulcra.data_types.update.side_effect = awaiting(sdk.data_types.update)
     fake_fulcra.catalog.list.side_effect = [[copy.deepcopy(ENTRY)], [{**ENTRY, 'description': 'new'}]]
     result = json.loads(await call('update_data_type', {
         'data_type': TYPE, 'description': 'new', 'expected_description': 'old'}))

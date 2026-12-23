@@ -9,7 +9,7 @@ from fulcra_mcp.servers.claude import create_server as create_claude_server
 from fulcra_mcp.servers.hermes import create_server as create_hermes_server
 from fulcra_mcp.servers.openai import create_server as create_openai_server
 
-from conftest import http_error
+from conftest import http_error, serving
 
 WEBHOOK_ID = '11111111-1111-4111-8111-111111111111'
 NAMES = {'list_webhooks', 'get_webhook_events', 'create_webhook',
@@ -172,7 +172,7 @@ async def test_sdk_follows_303_after_write(call, monkeypatch, tool, args, method
         return httpx.Response(200, json={'id': WEBHOOK_ID})
 
     api = real_sdk(api_server)
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     result = json.loads(await call(tool, args))
     assert result['id'] == WEBHOOK_ID
     assert [request.method for request in requests] == [method, 'GET']

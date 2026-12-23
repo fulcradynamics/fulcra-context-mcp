@@ -16,12 +16,7 @@ def main():
             f"FULCRA_ENVIRONMENT={settings.fulcra_environment} is hosted; "
             "serve it over HTTP with `python -m fulcra_mcp.http_server`."
         )
-    from .credentials import close_http_client
-
-    try:
-        create_server(settings.fulcra_mcp_variant).run()
-    finally:
-        close_http_client()
+    create_server(settings.fulcra_mcp_variant).run()
 
 
 if __name__ == "__main__":

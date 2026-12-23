@@ -1,11 +1,13 @@
 """Read-only scheduled-check status and native settings protocol."""
 
-import io
 import json
 
 import pytest
+from conftest import download, serving
 from fastmcp import Client
+
 from fulcra_mcp.servers import all_servers
+
 mcp = all_servers()["fulcra"]
 
 ROOT = "/connect-our-agents/connection-checks/"
@@ -30,7 +32,7 @@ def state(fake, last_checked=None, **changes):
                 start_time="2026-10-01T00:00:00Z", task_id="task-a",
                 last_checked=last_checked, pending=[{"body": "PRIVATE MESSAGE"}], reported=[])
     data.update(changes)
-    fake.files.download.side_effect = lambda *args: io.BytesIO(
+    fake.files.download.side_effect = lambda *args: download(
         ('---\ntype: Task\n---\n```json\n' + json.dumps(data) + '\n```\n').encode())
 
 
@@ -45,7 +47,12 @@ async def test_native_settings_read_contract(fake_fulcra):
         assert tool.input_schema.get("properties", {}) == {}
         assert set(tool.output_schema["required"]) >= {"schema", "values"}
         result = (await client.call_tool(tool.name, {})).structured_content
-        from fulcra_mcp.contact_preferences import DEFAULTS, SCHEMA, NOTIFICATION_LABELS, native_values
+        from fulcra_mcp.contact_preferences import (
+            DEFAULTS,
+            NOTIFICATION_LABELS,
+            SCHEMA,
+            native_values,
+        )
         assert result["schema"] == {"type": "object", "properties": {
             **SCHEMA, 'notifications': {**SCHEMA['notifications'], 'enum': list(NOTIFICATION_LABELS.values())}}}
         assert result["values"] == native_values({k: DEFAULTS[k] for k in SCHEMA})
@@ -81,7 +88,12 @@ async def test_native_titles_cover_status_without_actions_or_writes(fake_fulcra,
     async with Client(mcp) as client:
         for _ in range(2):
             result = (await client.call_tool("get_fulcra_settings", {})).structured_content
-            from fulcra_mcp.contact_preferences import DEFAULTS, SCHEMA, NOTIFICATION_LABELS, native_values
+            from fulcra_mcp.contact_preferences import (
+                DEFAULTS,
+                NOTIFICATION_LABELS,
+                SCHEMA,
+                native_values,
+            )
             assert result["schema"] == {"type": "object", "properties": {
                 **SCHEMA, 'notifications': {**SCHEMA['notifications'], 'enum': list(NOTIFICATION_LABELS.values())}}}
             assert result["values"] == native_values({k: DEFAULTS[k] for k in SCHEMA})
@@ -154,22 +166,22 @@ async def test_configuration_selection_is_explicit_and_not_combined(fake_fulcra)
     b'```json\n{"version":1,"account_id":"me","task_id":null,"last_checked":null}\n```'])
 async def test_malformed_truncated_or_incomplete_state(fake_fulcra, content):
     state(fake_fulcra)
-    fake_fulcra.files.download.side_effect = lambda *args: io.BytesIO(content)
+    fake_fulcra.files.download.side_effect = lambda *args: download(content)
     async with Client(mcp) as client:
         assert (await client.call_tool("get_message_check_status", {})).structured_content["status"] == "unavailable"
 
 
 async def test_status_resolves_each_authenticated_request(monkeypatch, fake_fulcra):
     from conftest import sdk_fake
-    from fulcra_api.core import FulcraAPI
+
     from fulcra_mcp import tools
     state(fake_fulcra, "2026-10-12T15:00:00Z")
-    other = sdk_fake(FulcraAPI)
+    other = sdk_fake()
     other.get_fulcra_userid.return_value = "other"
     other.files.list.return_value = {"files": [], "folders": []}
     async with Client(mcp) as client:
         assert (await client.call_tool("get_message_check_status", {})).structured_content["account_id"] == "me"
-        monkeypatch.setattr(tools, "get_fulcra_object", lambda: other)
+        monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: other))
         assert (await client.call_tool("get_message_check_status", {})).structured_content == {
             "status": "not_set_up", "label": "Not set up"}
     other.files.download.assert_not_called()
@@ -177,8 +189,8 @@ async def test_status_resolves_each_authenticated_request(monkeypatch, fake_fulc
 
 async def test_real_sdk_uses_authenticated_private_file_transport(monkeypatch):
     import httpx
-
     from conftest import SYNTHETIC_TOKEN, real_sdk
+
     from fulcra_mcp import tools
     requests = []
     payload = dict(version=1, account_id="me", agent_name="chatgpt", scope="all",
@@ -203,7 +215,7 @@ async def test_real_sdk_uses_authenticated_private_file_transport(monkeypatch):
         return httpx.Response(200, stream=Body())
     fulcra = real_sdk(transport)
     monkeypatch.setattr(fulcra, "get_token_claims", lambda: {"fulcradynamics.com/userid": "me"})
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: fulcra)
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: fulcra))
     async with Client(mcp) as client:
         result = (await client.call_tool("get_message_check_status", {})).structured_content
         assert result["status"] == "never_checked"

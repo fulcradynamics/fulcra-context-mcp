@@ -1,6 +1,7 @@
 from copy import deepcopy
 
 import pytest
+from conftest import serving
 from fulcra_mcp import connection
 from test_connection_send import api, send, OWN, PEER, OUT, TARGET
 
@@ -51,7 +52,7 @@ async def test_multiparty_reply_reference_is_preserved(api, kind):
 
 async def test_canonical_send_selects_audience_without_proving_target_owner(api, monkeypatch):
     from fulcra_mcp import tools
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     add_member(api)
     args = dict(connection=OUT, sender='test', body='hello', record_id=TARGET,
                 expected_peer_userids=[PEER, OTHER], reply_to=TARGET)

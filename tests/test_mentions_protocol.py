@@ -5,7 +5,6 @@ from unittest.mock import Mock
 
 import pytest
 from conftest import sdk_fake
-from fulcra_api.core import FulcraAPI
 from fulcra_api.connections import CHANNEL_FIELDS
 
 from fulcra_mcp import credentials, tools
@@ -18,7 +17,7 @@ from test_mentions import LIST_ITEM
                                                 ("2025-11-25", "2025-11-25"),
                                                 ("2026-07-28", "2025-11-25")])
 async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requested, negotiated):
-    fake = sdk_fake(FulcraAPI)
+    fake = sdk_fake()
     fake.get_fulcra_userid.return_value = "synthetic-own"
     fake.catalog.list.return_value = [{
         "id": "Event/synthetic", "name": "Connection", "api_version": "v1",
@@ -29,12 +28,12 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
     fake.catalog.schema.return_value = {'type':'object', **CHANNEL_FIELDS}
     fake.shares.list_incoming.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
     authorize("mcp_other", upstream="synthetic-other-token")
-    other = sdk_fake(FulcraAPI)
+    other = sdk_fake()
     other.get_fulcra_userid.return_value = "synthetic-other"
     other.catalog.list.return_value = []
     other.shares.list_outgoing.return_value = []
     other.shares.list_incoming.return_value = []
-    # Keep the actual get_fulcra_object and HTTP OAuth middleware. No real
+    # Keep the actual get_async_fulcra_object and HTTP OAuth middleware. No real
     # credentials are loaded and no API object capable of networking is created.
     monkeypatch.setattr(settings, "fulcra_environment", "test")
     # The hosted client for a request's Auth0 token: mcp_test's is fake's.
@@ -42,8 +41,8 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
         return fake if access_token == "upstream-mcp_test" else other
 
     factory = Mock(side_effect=client_for)
-    monkeypatch.setattr(credentials, "_hosted_api", factory)
-    assert tools.get_fulcra_object is credentials.get_fulcra_object
+    monkeypatch.setattr(credentials, "_hosted_async_api", factory)
+    assert tools.get_async_fulcra_object is credentials.get_async_fulcra_object
 
     async with mcp_client(tmp_path) as http:
         async def rpc(method, params=None):

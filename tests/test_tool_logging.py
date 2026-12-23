@@ -83,7 +83,7 @@ async def test_a_hosted_tool_call_logs_the_fulcra_user(tmp_path, monkeypatch, au
     their access token, not the Auth0 subject."""
     fake_fulcra.user.info.return_value = {}
     monkeypatch.setattr(settings, "fulcra_environment", "hosted")
-    monkeypatch.setattr(credentials, "_hosted_api", lambda access_token, expires_at: fake_fulcra)
+    monkeypatch.setattr(credentials, "_hosted_async_api", lambda access_token, expires_at: fake_fulcra)
     authorize("mcp_user", fulcra_userid="fulcra-user-1")
     call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": {"name": "get_user_info", "arguments": {}}}

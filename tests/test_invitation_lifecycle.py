@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from conftest import records_from, sdk_namespaces, use_sdk_through
+from conftest import records_from, sdk_namespaces, use_sdk_through, serving
 import jsonschema
 from fastmcp import Client
 from fulcra_api import connections
@@ -110,7 +110,7 @@ def accounts(monkeypatch):
     for account in (a, b):
         use_sdk_through(account, records=False)
     active = ContextVar('synthetic_account', default=a)
-    monkeypatch.setattr(tools, 'get_fulcra_object', active.get)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(active.get))
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0)
     monkeypatch.setattr(Account, 'records', records_from(
         lambda api, entry, *args, **kwargs: api.read_records(entry['fulcra_userid'], entry['id'])), raising=False)

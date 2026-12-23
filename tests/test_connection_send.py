@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
-from conftest import as_async
+from conftest import serving
 from conftest import records_from, sdk_namespaces
 from fulcra_mcp import connection
 
@@ -55,7 +55,7 @@ def api(monkeypatch, request):
     return value
 
 async def send(api, **kw):
-    return await connection.send(as_async(api), **(dict(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID) | kw))
+    return await connection.send(api, **(dict(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID) | kw))
 
 async def test_event_exact_readback_and_same_id(api):
     result = await send(api)
@@ -130,7 +130,7 @@ async def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind)
         assert fulcra_userid == OWN
         return resolve(channel, fulcra_userid)
     api.resolve_data_type = own_only
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     target = 'ABCDEFAB-0000-4000-8000-000000000006'
     args = dict(sender='test', body='hello')
     if tool == 'send_agent_contact_message':
@@ -153,7 +153,7 @@ async def test_event_identifier_preserves_conversion_provenance(api, monkeypatch
         updates.append((base, identifier, values))
         entry.update(values)
     api.update_data_type = update
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     result = json.loads(await tools.set_contact_identifier(OUT, 'New'))
     assert result['verified'] and result['changed']
     assert len(updates) == 1
@@ -223,7 +223,7 @@ async def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(
     from fulcra_mcp import tools
     _with_status(api, False)
     api.description += '\n[mesh_identifier: "Alex"]'
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     args = dict(sender='test', body='hello')
     if tool == 'send_agent_contact_message':
         args.update(peer_userid=PEER, outbox=OUT, mid=MID)

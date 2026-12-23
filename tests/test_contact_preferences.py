@@ -2,7 +2,6 @@
 import json
 
 import pytest
-from conftest import as_async
 from fastmcp import Client
 from fulcra_mcp.servers import all_servers
 mcp = all_servers()["fulcra"]
@@ -52,7 +51,7 @@ async def test_native_defaults_guidance_and_verified_update(storage):
         assert current['values']['pause_autonomous_replies'] is True
         assert current['checking_preferences'] == 'Treecle messages about travel are important.'
     assert len(catalog) == 1 and catalog[0]['name'] == 'Fulcra Contact Preferences'
-    await policy.update(as_async(api), {'notifications': 'none'})
+    await policy.update(api, {'notifications': 'none'})
     api.data_types.create.assert_called_once()
     assert json.loads(catalog[0]['description'])['global_preferences']['notifications'] == 'none'
 
@@ -71,15 +70,15 @@ async def test_invalid_updates_do_not_write(storage, changes):
 async def test_contact_overrides_share_the_document(storage):
     api, _ = storage
     key = policy.scope(CONNECTION, PEER)
-    await policy.update(as_async(api), {'notifications': 'none'})
-    await policy.set_overrides(as_async(api), key, {'unanswered_days': 5, 'checking_preferences': 'Brief replies.'})
-    values, overrides = await policy.contact(as_async(api), key)
+    await policy.update(api, {'notifications': 'none'})
+    await policy.set_overrides(api, key, {'unanswered_days': 5, 'checking_preferences': 'Brief replies.'})
+    values, overrides = await policy.contact(api, key)
     assert values['unanswered_days'] == 5 and values['notifications'] == 'none'
     assert values['checking_preferences'] == 'Brief replies.'
     assert overrides == {'unanswered_days': 5, 'checking_preferences': 'Brief replies.'}
-    await policy.set_overrides(as_async(api), key, {})
-    assert await policy.contact(as_async(api), key) == (await policy.read(as_async(api)), {})
-    assert (await policy.read(as_async(api)))['notifications'] == 'none'
+    await policy.set_overrides(api, key, {})
+    assert await policy.contact(api, key) == (await policy.read(api), {})
+    assert (await policy.read(api))['notifications'] == 'none'
     assert api.data_types.update.call_count == 2
 
 
@@ -97,11 +96,11 @@ async def test_notification_labels_roundtrip_to_canonical_storage(storage):
             saved = (await client.call_tool('update_fulcra_settings', {'set': {
                 'notifications': label, 'attention_new_unmatched_contact': False}})).structured_content
             assert saved['values']['notifications'] == label
-            assert (await policy.read(as_async(api)))['notifications'] == stored
-            assert (await policy.read(as_async(api)))['attention_new_unmatched_contact'] is False
+            assert (await policy.read(api))['notifications'] == stored
+            assert (await policy.read(api))['attention_new_unmatched_contact'] is False
             key = policy.scope(CONNECTION, PEER)
-            await policy.set_overrides(as_async(api), key, {'attention_new_matched_contact': False})
-            values, _ = await policy.contact(as_async(api), key)
+            await policy.set_overrides(api, key, {'attention_new_matched_contact': False})
+            values, _ = await policy.contact(api, key)
             assert values['notifications'] == stored
             assert values['attention_new_matched_contact'] is False
 
@@ -109,12 +108,12 @@ async def test_notification_labels_roundtrip_to_canonical_storage(storage):
 @pytest.mark.parametrize('share', [dict(share_all_data=False, fulcra_data_types=[PREFS])])
 async def test_shared_preferences_fail_closed(storage, share):
     api, _ = storage
-    await policy.update(as_async(api), {'notifications': 'none'})
+    await policy.update(api, {'notifications': 'none'})
     api.shares.list_outgoing.return_value = [share]
     with pytest.raises(ValueError):
-        await policy.read(as_async(api))
+        await policy.read(api)
     with pytest.raises(ValueError):
-        await policy.update(as_async(api), {'notifications': 'all_messages'})
+        await policy.update(api, {'notifications': 'all_messages'})
 
 
 @pytest.mark.parametrize('share', [dict(share_all_data=True),
@@ -122,10 +121,10 @@ async def test_shared_preferences_fail_closed(storage, share):
 async def test_broad_shares_allow_preference_creation_and_updates(storage, share):
     api, _ = storage
     api.shares.list_outgoing.return_value = [share]
-    await policy.update(as_async(api), {'notifications': 'none'})
-    assert (await policy.read(as_async(api)))['notifications'] == 'none'
-    await policy.update(as_async(api), {'notifications': 'all_messages'})
-    assert (await policy.read(as_async(api)))['notifications'] == 'all_messages'
+    await policy.update(api, {'notifications': 'none'})
+    assert (await policy.read(api))['notifications'] == 'none'
+    await policy.update(api, {'notifications': 'all_messages'})
+    assert (await policy.read(api))['notifications'] == 'all_messages'
     api.shares.create.assert_not_called()
     api.shares.delete.assert_not_called()
 
@@ -137,9 +136,9 @@ async def test_malformed_document_fails_closed(storage, description):
     api, catalog = storage
     catalog.append(dict(id=PREFS, fulcra_userid=OWN, api_version='v1', name=policy.NAME, description=description))
     with pytest.raises(ValueError):
-        await policy.read(as_async(api))
+        await policy.read(api)
     with pytest.raises(ValueError):
-        await policy.update(as_async(api), {'notifications': 'none'})
+        await policy.update(api, {'notifications': 'none'})
     api.data_types.update.assert_not_called()
 
 
@@ -149,15 +148,15 @@ async def test_ignores_foreign_and_archived_types_and_detects_unverified_save(st
                         api_version='v1', name=policy.NAME, description='{}'))
     catalog.append(dict(id='Event/00000000-0000-4000-8000-0000000000dd', fulcra_userid=OWN, deprecated=True,
                         api_version='v1', name=policy.NAME, description='{}'))
-    assert await policy.read(as_async(api)) == policy.DEFAULTS
+    assert await policy.read(api) == policy.DEFAULTS
     api.data_types.create.side_effect = None
     with pytest.raises(ValueError):
-        await policy.update(as_async(api), {'notifications': 'none'})
+        await policy.update(api, {'notifications': 'none'})
 
 
 async def test_user_can_share_preferences_and_app_then_refuses_them(storage):
     api, _ = storage
-    await policy.update(as_async(api), {'notifications': 'none'})
+    await policy.update(api, {'notifications': 'none'})
     api.shares.create.return_value = {'datashare': {'datashare_id': 'd1'}}
     async with Client(mcp) as client:
         result = await client.call_tool('create_share', {
@@ -165,7 +164,7 @@ async def test_user_can_share_preferences_and_app_then_refuses_them(storage):
     assert result.content[0].text.startswith('Created share')
     api.shares.list_outgoing.return_value = [{'share_all_data': False, 'fulcra_data_types': [PREFS]}]
     with pytest.raises(ValueError, match='targeted share'):
-        await policy.read(as_async(api))
+        await policy.read(api)
 
 
 async def test_real_sdk_create_then_update_description(monkeypatch):
@@ -174,7 +173,10 @@ async def test_real_sdk_create_then_update_description(monkeypatch):
     from conftest import real_sdk
     api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': OWN})
-    monkeypatch.setattr(api.shares, 'list_outgoing', lambda: [])
+    async def no_shares():
+        return []
+
+    monkeypatch.setattr(api.shares, 'list_outgoing', no_shares)
     row = {}
     methods = []
     def transport(req):
@@ -193,7 +195,7 @@ async def test_real_sdk_create_then_update_description(monkeypatch):
             assert path == '/input/v1/data_type/' + PREFS and list(body) == ['description']
             row.update(body)
         return httpx.Response(303, headers={'Location': '/input/v1/data_type/' + PREFS})
-    assert (await policy.update(as_async(api), {'acknowledge_messages': False}))['acknowledge_messages'] is False
-    assert (await policy.update(as_async(api), {'unanswered_days': 4}))['acknowledge_messages'] is False
+    assert (await policy.update(api, {'acknowledge_messages': False}))['acknowledge_messages'] is False
+    assert (await policy.update(api, {'unanswered_days': 4}))['acknowledge_messages'] is False
     assert methods.count('POST') == 1 and methods.count('PUT') == 1
-    assert (await policy.read(as_async(api)))['unanswered_days'] == 4
+    assert (await policy.read(api))['unanswered_days'] == 4

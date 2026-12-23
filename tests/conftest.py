@@ -12,7 +12,6 @@ import pytest
 from fastmcp import Client
 from fulcra_api.client import AsyncFulcraAPI
 from fulcra_api.client._namespace import Namespace, operation
-from fulcra_api.core import FulcraAPI
 from fulcra_api.exceptions import FulcraAPIError
 
 # Settings are read at import time; force stdio mode so the suite behaves the
@@ -111,17 +110,23 @@ from fulcra_mcp.tools import tools_mcp
 
 
 def _operation_stub(name: str, op: operation):
-    """A callable with the signature an SDK operation has once bound."""
+    """A callable with the signature an SDK operation has once bound, on
+    ``AsyncFulcraAPI``: awaiting it gives its ``return_value`` (or what a
+    plain ``side_effect`` function returns; an ``async def`` one is awaited)."""
     signature = inspect.signature(op.steps)
 
-    def stub(*args, **kwargs): ...
+    async def stub(*args, **kwargs): ...
 
     stub.__name__ = name
     stub.__signature__ = signature.replace(
         parameters=list(signature.parameters.values())[1:],
         return_annotation=inspect.Signature.empty,
     )
-    return create_autospec(stub)
+    mocked = create_autospec(stub)
+    # Unset, it gives a plain MagicMock (an AsyncMock's would give another
+    # AsyncMock, whose methods return coroutines).
+    mocked.return_value = unittest.mock.MagicMock()
+    return mocked
 
 
 def _sdk_namespaces(cls) -> dict[str, type]:
@@ -137,7 +142,7 @@ def _sdk_namespaces(cls) -> dict[str, type]:
     return found
 
 
-def sdk_fake(cls):
+def sdk_fake(cls=AsyncFulcraAPI):
     """``create_autospec(cls, instance=True)``, with what autospec gets wrong
     about fulcra-api fixed: its ``operation`` methods (``calendar_events``,
     ``records.get``...) are callable with their real signatures, and each
@@ -158,77 +163,17 @@ def sdk_fake(cls):
     return fake
 
 
-class AsyncView:
-    """``fake`` (an ``sdk_fake(FulcraAPI)``) as ``AsyncFulcraAPI`` presents
-    it: what's a coroutine there is awaitable here, and an attribute
-    ``AsyncFulcraAPI`` lacks raises. Calls go to ``fake``'s mocks, so a test
-    sets ``return_value``/``side_effect`` and asserts calls once, whichever
-    client the tool uses; a ``side_effect`` that returns an awaitable is
-    awaited, to make a call wait on the event loop."""
-
-    def __init__(self, fake, cls=AsyncFulcraAPI):
-        self._fake, self._cls = fake, cls
-        self._namespaces = _sdk_namespaces(cls)
-
-    def __getattr__(self, name):
-        attr = inspect.getattr_static(self._cls, name, None)
-        if attr is None and name not in dir(self._cls):
-            raise AttributeError(f"{self._cls.__name__} has no attribute {name!r}")
-        target = getattr(self._fake, name)
-        if name in self._namespaces:
-            return AsyncView(target, self._namespaces[name])
-        if isinstance(attr, operation) or inspect.iscoroutinefunction(attr):
-            async def call(*args, **kwargs):
-                result = target(*args, **kwargs)
-                result = await result if inspect.isawaitable(result) else result
-                if name == "download" and not hasattr(result, "aread"):
-                    result = AsyncDownload(result)
-                return result
-
-            return call
-        return target
-
-
-class AsyncDownload:
-    """A sync fake download (e.g. ``io.BytesIO``) read as ``AsyncFulcraAPI``
-    reads a ``FileDownload``: ``aread(n)`` is ``read(n)``, so a test sees the
-    same sizes asked for, and closing closes the fake."""
-
-    def __init__(self, sync):
-        self.sync = sync
-
-    def __getattr__(self, name):  # headers, closed, a test's own attributes
-        return getattr(self.sync, name)
-
-    async def aread(self, size=-1):
-        return self.sync.read(size)
-
-    async def aiter_bytes(self):
-        while chunk := self.sync.read(1024 * 1024):
-            yield chunk
-
-    async def aclose(self):
-        self.sync.close()
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc_info):
-        await self.aclose()
-
-
 @pytest.fixture
 def fake_fulcra(monkeypatch):
-    """Replace the FulcraAPI object with a mock so tools never hit the network.
+    """Replace the Fulcra API client with a mock so tools never hit the network.
 
-    The mock is autospec'd against the real client class so a tool that calls a
-    method the SDK no longer has (or with the wrong signature) fails here rather
-    than in a user's session. Async tools get the same mock (see
-    ``_async_follows_sync``).
+    The mock is autospec'd against ``AsyncFulcraAPI`` so a tool that calls a
+    method the SDK no longer has (or with the wrong signature, or without
+    awaiting it) fails here rather than in a user's session.
     """
-    fake = sdk_fake(FulcraAPI)
+    fake = sdk_fake()
     fake.get_fulcra_userid.return_value = FAKE_USER_ID
-    monkeypatch.setattr(tools_module, "get_fulcra_object", lambda: fake)
+    monkeypatch.setattr(tools_module, "get_async_fulcra_object", serving(lambda: fake))
     return fake
 
 
@@ -281,75 +226,40 @@ def _no_network(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError(f"tests may not reach the network: {request.method} {request.url}", request=request)
 
 
-def as_async(api):
-    """The ``AsyncFulcraAPI`` counterpart of a sync client a test installed:
-    for a real ``FulcraAPI`` (``real_sdk``), a real async client with its
-    credentials on the same fake transport; for a mock, an ``AsyncView``."""
-    # (an autospec'd fake passes isinstance too)
-    if isinstance(api, FulcraAPI) and not isinstance(api, unittest.mock.NonCallableMock):
-        async_api = AsyncFulcraAPI(
-            credentials=api.fulcra_credentials,
-            http_client=httpx.AsyncClient(transport=api.http_client._transport, follow_redirects=True),
-        )
-        # A test's patches of the sync client (monkeypatch.setattr on it or its
-        # namespaces) apply to this one too; patched operations become awaitable.
-        _copy_patches(api, async_api, AsyncFulcraAPI)
-        for name, namespace in _sdk_namespaces(AsyncFulcraAPI).items():
-            _copy_patches(getattr(api, name), getattr(async_api, name), namespace)
-        return async_api
-    return AsyncView(api)
-
-
-def _copy_patches(sync_obj, async_obj, cls):
-    for name, value in vars(sync_obj).items():
-        if not callable(value) or isinstance(value, type) or name not in dir(cls):
-            continue
-        attr = inspect.getattr_static(cls, name, None)
-        if isinstance(attr, operation) or inspect.iscoroutinefunction(attr):
-            async def call(*args, _value=value, **kwargs):
-                result = _value(*args, **kwargs)
-                return await result if inspect.isawaitable(result) else result
-
-            setattr(async_obj, name, call)
-        else:
-            setattr(async_obj, name, value)
-
-
-@pytest.fixture(autouse=True)
-def _async_follows_sync(monkeypatch):
-    """Async tools use whatever client a test installed as
-    ``tools.get_fulcra_object`` (``fake_fulcra``, ``real_sdk``, a per-account
-    switch...), so a test needn't install each. Left alone, both are real."""
-    from fulcra_mcp import credentials
+def serving(make):
+    """A stand-in for ``get_async_fulcra_object`` giving tools ``make()``
+    (``fake_fulcra``, ``real_sdk``, a per-account switch...); ``make`` is
+    called each time, so a test can change accounts. Install it with
+    ``monkeypatch.setattr(tools, "get_async_fulcra_object", serving(...))``."""
 
     async def get_async_fulcra_object():
-        if tools_module.get_fulcra_object is credentials.get_fulcra_object:
-            return await credentials.get_async_fulcra_object()
-        return as_async(tools_module.get_fulcra_object())
+        return make()
 
-    monkeypatch.setattr(tools_module, "get_async_fulcra_object", get_async_fulcra_object)
+    return get_async_fulcra_object
 
-    # Likewise the hosted client for a request's token, which protocol tests
-    # replace (``credentials._hosted_api``) to give each user a fake.
-    real_hosted_api, real_hosted_async_api = credentials._hosted_api, credentials._hosted_async_api
 
-    def hosted_async_api(access_token, expires_at):
-        if credentials._hosted_api is real_hosted_api:
-            return real_hosted_async_api(access_token, expires_at)
-        return as_async(credentials._hosted_api(access_token, expires_at))
+def awaiting(operation):
+    """``operation`` (a real client's, e.g. ``sdk.records.get``) as an
+    ``async def``, so a fake's mock awaits it when it's the ``side_effect``."""
 
-    monkeypatch.setattr(credentials, "_hosted_async_api", hosted_async_api)
+    async def call(*args, **kwargs):
+        return await operation(*args, **kwargs)
+
+    return call
+
+
+def download(data: bytes, cls=None, **headers):
+    """What ``files.download`` returns, for ``data``: a real ``FileDownload``
+    (or ``cls``, a subclass) over a response with ``headers``."""
+    from fulcra_api.client import FileDownload
+
+    return (cls or FileDownload)(httpx.Response(200, content=data, headers=headers))
 
 
 @pytest.fixture(autouse=True)
 def _sdk_transport(monkeypatch):
     # A client the code under test builds itself fails rather than reaching
     # the Fulcra API; tests that need answers use real_sdk or fake_fulcra.
-    def default_client(self):
-        return httpx.Client(transport=httpx.MockTransport(_no_network), follow_redirects=True)
-
-    monkeypatch.setattr(FulcraAPI, "_default_http_client", default_client)
-
     def default_async_client(self):
         return httpx.AsyncClient(transport=httpx.MockTransport(_no_network), follow_redirects=True)
 
@@ -360,7 +270,6 @@ def _sdk_transport(monkeypatch):
     from fulcra_mcp import credentials
 
     monkeypatch.setattr(credentials, "HTTP_TRANSPORT", httpx.MockTransport(_no_network))
-    monkeypatch.setattr(credentials, "_http_client", None)
     monkeypatch.setattr(credentials, "_async_http_clients", credentials.weakref.WeakKeyDictionary())
 
     # Uploads to storage use their own client (file_transfer.py); a test
@@ -393,20 +302,20 @@ def _unsigned_jwt(claims: dict) -> str:
 SYNTHETIC_TOKEN = _unsigned_jwt({"fulcradynamics.com/userid": FAKE_USER_ID})
 
 
-def real_sdk(handler) -> FulcraAPI:
-    """A real ``FulcraAPI``, logged in with a synthetic token, whose requests
+def real_sdk(handler) -> AsyncFulcraAPI:
+    """A real ``AsyncFulcraAPI``, logged in with a synthetic token, whose requests
     ``handler(request: httpx.Request) -> httpx.Response`` answers. Tests that
     check what the SDK actually sends use it instead of ``fake_fulcra``."""
     from datetime import UTC, datetime, timedelta
 
     from fulcra_api.credentials import FulcraCredentials
 
-    return FulcraAPI(
+    return AsyncFulcraAPI(
         credentials=FulcraCredentials(
             access_token=SYNTHETIC_TOKEN,
             access_token_expiration=datetime.now(UTC) + timedelta(hours=1),
         ),
-        http_client=httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True),
     )
 
 
@@ -423,7 +332,7 @@ def sdk_answer(result) -> httpx.Response:
     return httpx.Response(200, json=result)
 
 
-def sdk_backed_by(backend) -> FulcraAPI:
+def sdk_backed_by(backend) -> AsyncFulcraAPI:
     """``real_sdk`` answering with ``backend(path, query)`` (``query`` the
     request's query parameters as a dict), which may raise ``FulcraAPIError``."""
 
@@ -451,9 +360,11 @@ SDK_FLAT_NAMES = {
 
 
 class _Namespace:
-    """One of a hand-written fake's namespaces: ``fake.catalog.resolve``
-    is ``fake.resolve_data_type``, looked up when called (so a test can
-    replace the fake's method), plus any ``extra`` methods."""
+    """One of a hand-written fake's namespaces, async as on
+    ``AsyncFulcraAPI``: awaiting ``fake.catalog.resolve(...)`` gives what
+    ``fake.resolve_data_type(...)`` returns, looked up when called (so a test
+    can replace the fake's method). ``extra`` methods are ``async def``s
+    taking the client first."""
 
     def __init__(self, client, names: dict, extra: dict):
         self._client, self._names, self._extra = client, names, extra
@@ -462,7 +373,12 @@ class _Namespace:
         if name in self._extra:
             return functools.partial(self._extra[name], self._client)
         if name in self._names:
-            return getattr(self._client, self._names[name])
+            flat = getattr(self._client, self._names[name])
+
+            async def call(*args, **kwargs):
+                return flat(*args, **kwargs)
+
+            return call
         raise AttributeError(f"{type(self._client).__name__} fakes no {name}")
 
 
@@ -491,7 +407,11 @@ def records_from(read):
     attribute: ``client.records.get(entry, start, end, ...)`` returns
     ``read(client, entry, start, end, ...)``; its other methods forward to the
     fake's flat ones, as with ``sdk_namespaces``."""
-    return _NamespaceOf(SDK_FLAT_NAMES["records"], {"get": read})
+
+    async def get(client, *args, **kwargs):
+        return read(client, *args, **kwargs)
+
+    return _NamespaceOf(SDK_FLAT_NAMES["records"], {"get": get})
 
 
 def validate_for_real(fake) -> None:
@@ -503,11 +423,11 @@ def validate_for_real(fake) -> None:
         return httpx.Response(200, json=fake.catalog.schema.return_value)
 
     sdk = real_sdk(schema_server)
-    fake.records.validate.side_effect = sdk.records.validate
+    fake.records.validate.side_effect = awaiting(sdk.records.validate)
 
 
-def sdk_through(fake) -> FulcraAPI:
-    """A real ``FulcraAPI`` that sends what it builds to ``fake``'s flat
+def sdk_through(fake) -> AsyncFulcraAPI:
+    """A real ``AsyncFulcraAPI`` that sends what it builds to ``fake``'s flat
     methods, for fakes written against them (as fulcra-api's helpers called
     them before 0.2): creating a v1 data type calls
     ``fake.create_data_type(base, body)`` and reading v1 records calls
@@ -517,13 +437,13 @@ def sdk_through(fake) -> FulcraAPI:
     Give a fake the namespaces with ``use_sdk_through``."""
     import json
 
-    def server(request: httpx.Request) -> httpx.Response:
+    async def server(request: httpx.Request) -> httpx.Response:
         path, params = request.url.path, dict(request.url.params)
         if request.method == "POST" and path.startswith("/input/v1/data_type/"):
             base = path.removeprefix("/input/v1/data_type/")
             return httpx.Response(200, json=fake.create_data_type(base, json.loads(request.content)))
         if request.method == "GET" and path == "/data/v1/records":
-            answer = fake.records.query(params["q"], params.get("fulcra_userid"))
+            answer = await fake.records.query(params["q"], params.get("fulcra_userid"))
             return httpx.Response(200, content=answer.encode() if isinstance(answer, str) else answer)
         raise AssertionError(f"sdk_through has no fake for {request.method} {path}")
 
@@ -540,12 +460,16 @@ def use_sdk_through(fake, *, records: bool = True) -> None:
     fake keeps its other methods (see ``sdk_namespaces``)."""
     sdk = sdk_through(fake)
     if isinstance(getattr(fake, "data_types", None), unittest.mock.NonCallableMock):
-        fake.data_types.create.side_effect = sdk.data_types.create
+        fake.data_types.create.side_effect = awaiting(sdk.data_types.create)
         if records:
-            fake.records.get.side_effect = sdk.records.get
+            fake.records.get.side_effect = awaiting(sdk.records.get)
     else:
-        fake.data_types = _Namespace(fake, SDK_FLAT_NAMES["data_types"], {
-            "create": lambda client, *args, **kwargs: sdk.data_types.create(*args, **kwargs)})
+        async def create(client, *args, **kwargs):
+            return await sdk.data_types.create(*args, **kwargs)
+
+        async def get(client, *args, **kwargs):
+            return await sdk.records.get(*args, **kwargs)
+
+        fake.data_types = _Namespace(fake, SDK_FLAT_NAMES["data_types"], {"create": create})
         if records:
-            fake.records = _Namespace(fake, SDK_FLAT_NAMES["records"], {
-                "get": lambda client, *args, **kwargs: sdk.records.get(*args, **kwargs)})
+            fake.records = _Namespace(fake, SDK_FLAT_NAMES["records"], {"get": get})

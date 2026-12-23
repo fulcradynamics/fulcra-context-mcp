@@ -1,12 +1,11 @@
 """Behavioral checks for the review criteria that need a live-looking server:
 actionable error messages, input validation, and response-size guardrails."""
 
-import io
 import json
 from uuid import UUID
 
 import pytest
-from conftest import FAKE_USER_ID, http_error
+from conftest import FAKE_USER_ID, download, http_error, serving
 from fastmcp.exceptions import ToolError
 
 START = "2026-08-01T00:00:00-07:00"
@@ -186,7 +185,7 @@ async def test_get_calendars_is_gone(call):
 
 async def test_read_file_gates_binary_content(call, fake_fulcra):
     fake_fulcra.files.resolve.return_value = [{"id": "f1"}]
-    fake_fulcra.files.download.return_value = io.BytesIO(b"\xff\xfe\x00binary")
+    fake_fulcra.files.download.return_value = download(b"\xff\xfe\x00binary")
     text = await call("read_file", {"path": "/img.bin"})
     assert "binary file" in text
     assert "include_binary" in text
@@ -194,12 +193,12 @@ async def test_read_file_gates_binary_content(call, fake_fulcra):
 
 async def test_read_file_truncates_large_text(call, fake_fulcra):
     fake_fulcra.files.resolve.return_value = [{"id": "f1"}]
-    download = io.BytesIO(b"x" * 200_000)
-    fake_fulcra.files.download.return_value = download
+    response = download(b"x" * 200_000)
+    fake_fulcra.files.download.return_value = response
     text = await call("read_file", {"path": "/big.txt"})
     assert "truncated to the first 100000" in text
     # Only the start was read; closing releases the connection for the rest.
-    assert download.closed
+    assert response.closed
 
 
 async def test_read_file_missing_is_actionable(call, fake_fulcra):
@@ -378,7 +377,7 @@ async def test_get_records_reads_user_defined_annotation(
             }])
         return httpx.Response(200, json=[{"value": 1, "note": "hello"}])
 
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: real_sdk(api_server))
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: real_sdk(api_server)))
     text = await call(
         "get_records",
         {"data_type": type_id, "start_time": START, "end_time": END},
@@ -925,7 +924,7 @@ async def test_create_v1_data_type_refuses_fields_without_properties(call, monke
     from fulcra_mcp import tools
 
     requests = []
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: real_sdk(requests.append))
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: real_sdk(requests.append)))
     text = await call(
         "create_data_type",
         {"base_type": "event", "name": "X", "description": "d", "fields": fields},

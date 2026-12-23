@@ -1,4 +1,3 @@
-from conftest import as_async
 import pytest
 import json
 import re
@@ -63,20 +62,20 @@ def test_legacy_label_replacement_preserves_both_edges(prefix, suffix):
 
 
 async def test_save_adjacent_legacy_metadata_roundtrips(monkeypatch):
-    from unittest.mock import Mock
+    from conftest import sdk_fake
     from fulcra_mcp import channel_metadata
 
     old = {'version': 1, 'invitation': {'state': 'prepared', 'code': '0123456789abcdef0123456789abcdef'}}
     new = old | {'invitation': old['invitation'] | {'state': 'completed'}}
     entry = {'recordable': True, 'description': 'Notes[agent_connection: ' + json.dumps(old) + ']More'}
-    api = Mock()
+    api = sdk_fake()
     api.get_fulcra_userid.return_value = 'owner'
     api.data_types.update.side_effect = lambda kind, identifier, fields: entry.update(fields)
     async def channel_entry(*args):
         return entry
 
     monkeypatch.setattr(channel_metadata, 'channel_entry', channel_entry)
-    await channel_metadata.save_metadata(as_async(api), 'owner', 'Event/channel', new, expected=old)
+    await channel_metadata.save_metadata(api, 'owner', 'Event/channel', new, expected=old)
     api.data_types.update.assert_called_once_with('Event', 'channel', {'description': entry['description']})
     assert entry['description'] == 'Notes\n' + render_field('agent_connection', new) + '\nMore'
     assert parse_metadata(entry['description']) == new

@@ -4,7 +4,7 @@ import json
 from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
-from conftest import sdk_backed_by
+from conftest import sdk_backed_by, serving
 
 from fulcra_mcp import tools
 
@@ -21,7 +21,7 @@ async def test_empty_owned_root_remains_browsable(call, monkeypatch, tool):
         return json.dumps({"folders": [], "files": []})
 
     sdk = sdk_backed_by(backend)
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: sdk))
     text = await call(tool, {"path": "/"})
     assert '"folders": [], "files": []' in text
     if tool == "open_file_manager":
@@ -52,7 +52,7 @@ async def test_exact_file_metadata_query(call, monkeypatch, tool, name, owner):
         return json.dumps({"folders": [], "files": []})
 
     sdk = sdk_backed_by(backend)
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: sdk))
     text = await call(tool, {"path": f"/shared/{name}", **({"fulcra_userid": owner} if owner else {})})
     assert f'"name": "{name}"' in text
     assert len(queries) == 2
@@ -75,7 +75,7 @@ async def test_denied_browsing_never_changes_owner_or_lists_parent(call, monkeyp
         raise FulcraAPIError(code, "Denied", url=endpoint)
 
     sdk = sdk_backed_by(backend)
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: sdk))
     text = await call(tool, {"path": "/shared/README", "fulcra_userid": OWNER})
     assert "Showing" not in text
     assert len(queries) == (2 if code == 403 else 1)
@@ -93,7 +93,7 @@ async def test_dotted_directory_stays_a_directory(call, monkeypatch, tool):
         return json.dumps({"folders": ["/shared/reports.v1/child"], "files": []})
 
     sdk = sdk_backed_by(backend)
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: sdk)
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: sdk))
     text = await call(tool, {"path": "/shared/reports.v1", "fulcra_userid": OWNER})
     assert '"/shared/reports.v1/child"' in text
     assert len(queries) == 1

@@ -1,4 +1,3 @@
-from conftest import as_async
 from fulcra_mcp import connection
 from test_connection_send import API, OWN, PEER, OUT, MID
 
@@ -20,7 +19,7 @@ class EndAPI(API):
 
 
 async def end(api, **kw):
-    return await connection.end(as_async(api), **(dict(data_type=OUT, peer_userid=PEER) | kw))
+    return await connection.end(api, **(dict(data_type=OUT, peer_userid=PEER) | kw))
 
 
 async def test_deletes_own_share_only_and_keeps_channel():

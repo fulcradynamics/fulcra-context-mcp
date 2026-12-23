@@ -6,7 +6,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import SYNTHETIC_TOKEN, real_sdk
+from conftest import SYNTHETIC_TOKEN, real_sdk, serving
 from fulcra_api.connections import CHANNEL_FIELDS
 from fulcra_mcp import tools
 from fulcra_mcp.contact_status import parse_status, write_status
@@ -50,8 +50,14 @@ def backend(monkeypatch):
     state = dict(row=deepcopy(original), original=original, writes=[], calls=[], persist=True, shares=[dict(
         id=MID, datashare_name='connect-agents-with-anyone: Test', share_all_data=False,
         fulcra_data_types=[OUT], permissions=[dict(allowed_fulcra_userid=PEER)])])
-    monkeypatch.setattr(api.shares, 'list_outgoing', lambda: state['shares'])
-    monkeypatch.setattr(api.catalog, 'schema', lambda *a: state.get('schema', CHANNEL_FIELDS))
+    async def list_outgoing():
+        return state['shares']
+
+    async def schema(*args):
+        return state.get('schema', CHANNEL_FIELDS)
+
+    monkeypatch.setattr(api.shares, 'list_outgoing', list_outgoing)
+    monkeypatch.setattr(api.catalog, 'schema', schema)
     def transport(req):
         assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
         path = req.url.path
@@ -71,7 +77,7 @@ def backend(monkeypatch):
         if state['persist']: state['row'].update(body)
         state['row'].update(state.get('mutation', {}))
         return httpx.Response(303, headers={'Location': path})
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     return state
 
 

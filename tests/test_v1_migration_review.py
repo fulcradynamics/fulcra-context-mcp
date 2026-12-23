@@ -4,7 +4,7 @@ import json
 
 import jsonschema
 import pytest
-from conftest import FAKE_USER_ID, http_error, validate_for_real
+from conftest import FAKE_USER_ID, http_error, serving, validate_for_real
 
 TYPE_UUID = "33333333-1111-4444-8888-123456789012"
 PEER = "22222222-1111-4444-8888-123456789012"
@@ -107,7 +107,7 @@ async def test_v1_peer_records_use_full_id_and_owner(call, monkeypatch, base):
             }])
         return httpx.Response(200, content=b'{"note":"hello"}\n')
 
-    monkeypatch.setattr(tools, "get_fulcra_object", lambda: real_sdk(api_server))
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: real_sdk(api_server)))
     text = await call("get_records", {"data_type": type_id, "start_time": START,
                                       "end_time": END, "fulcra_userid": PEER})
     assert '"hello"' in text

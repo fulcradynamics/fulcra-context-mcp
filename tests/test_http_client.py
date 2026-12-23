@@ -1,6 +1,6 @@
 """Every Fulcra API client the server builds sends through one shared httpx client."""
 
-import threading
+import asyncio
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -34,10 +34,11 @@ def api_server(monkeypatch):
 
 
 def hosted(user: str):
-    return credentials._hosted_api(_unsigned_jwt({"fulcradynamics.com/userid": user}), time.time() + 3600)
+    token = _unsigned_jwt({"fulcradynamics.com/userid": user})
+    return credentials._hosted_async_api(token, time.time() + 3600)
 
 
-def test_every_client_shares_one_http_client(monkeypatch, tmp_path, api_server):
+async def test_every_client_shares_one_http_client(monkeypatch, tmp_path, api_server):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     credentials.credentials_store().save(FulcraCredentials(
         access_token="stdio-token",
@@ -45,111 +46,44 @@ def test_every_client_shares_one_http_client(monkeypatch, tmp_path, api_server):
         refresh_token="stdio-refresh",
     ))
 
-    clients = [hosted("a"), hosted("b"), credentials._stdio_fulcra()]
+    clients = [hosted("a"), hosted("b"), await credentials._stdio_fulcra()]
 
-    assert {id(c.http_client) for c in clients} == {id(credentials.http_client())}
-    assert clients[0].oidc.http_client is credentials.http_client()  # logins and refreshes too
+    assert {id(c.http_client) for c in clients} == {id(credentials.async_http_client())}
 
 
-def test_requests_time_out_by_the_setting(monkeypatch):
+async def test_no_client_opens_a_blocking_client_of_its_own(api_server):
+    """AsyncFulcraAPI would give its ``oidc`` a blocking client, for login
+    methods the server never calls on it, and never close it. Here that one
+    sends nothing; logins and refreshes go through the async client."""
+    a, b = hosted("a"), hosted("b")
+
+    assert a.oidc.http_client is b.oidc.http_client is credentials._NO_BLOCKING_CLIENT
+    with pytest.raises(RuntimeError, match="aren't used here"):
+        a.oidc.http_client.get("https://auth.example/")
+    assert not api_server.requests
+
+
+async def test_requests_time_out_by_the_setting(monkeypatch):
     monkeypatch.setattr(settings, "http_timeout_seconds", 7.0)
-    timeout = credentials.http_client().timeout
+    timeout = credentials.async_http_client().timeout
     assert (timeout.read, timeout.write, timeout.pool, timeout.connect) == (7.0, 7.0, 7.0, 7.0)
 
-    credentials.close_http_client()
-    monkeypatch.setattr(settings, "http_timeout_seconds", 45.0)
-    timeout = credentials.http_client().timeout
-    assert timeout.read == 45.0 and timeout.connect == 10.0  # connecting never waits longer
-
-
-def test_one_users_cookies_never_reach_another(api_server):
-    api_server.answer = lambda request: httpx.Response(
-        200, json={}, headers={"Set-Cookie": "session=user-a; Domain=api.fulcradynamics.com; Path=/"})
-
-    hosted("a").fulcra_api("/user/v1alpha1/info")
-    hosted("b").fulcra_api("/user/v1alpha1/info")
-
-    assert "cookie" not in api_server.requests[1].headers
-    assert not credentials.http_client().cookies
-
-
-def test_concurrent_requests_from_worker_threads_keep_their_own_credentials(api_server):
-    """As tool calls do: many threads, one client each, all on the shared pool."""
-    users = [f"user-{i}" for i in range(40)]
-    seen = {}
-    lock = threading.Lock()
-
-    def answer(request):
-        time.sleep(0.005)  # let requests overlap
-        with lock:
-            seen[request.url.params["who"]] = request.headers["Authorization"]
-        return httpx.Response(200, json={})
-
-    api_server.answer = answer
-    start = threading.Barrier(len(users))
-
-    def call(user):
-        api = hosted(user)
-        start.wait(timeout=10)
-        api.fulcra_api("/user/v1alpha1/info", query={"who": user})
-
-    threads = [threading.Thread(target=call, args=(user,)) for user in users]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=10)
-
-    assert seen == {user: "Bearer " + _unsigned_jwt({"fulcradynamics.com/userid": user}) for user in users}
-
-
-def test_closing_ends_the_client_and_a_later_request_opens_another(api_server):
-    first = credentials.http_client()
-    credentials.close_http_client()
-    assert first.is_closed
-
-    hosted("a").fulcra_api("/user/v1alpha1/info")
-    assert credentials.http_client() is not first and len(api_server.requests) == 1
-
-
-async def test_the_hosted_app_closes_the_client_at_shutdown():
-    from fulcra_mcp.http_server.asgi import app
-
-    async with app.router.lifespan_context(app):
-        client = credentials.http_client()
-    assert client.is_closed
-
-
-# ------------------------------------------------------------------ async
-
-
-async def hosted_async(user: str):
-    token = _unsigned_jwt({"fulcradynamics.com/userid": user})
-    return credentials._hosted_async_api(token, time.time() + 3600)
-
-
-async def test_async_clients_share_one_async_http_client_and_no_login_client(api_server):
-    a, b = await hosted_async("a"), await hosted_async("b")
-
-    assert a.http_client is b.http_client is credentials.async_http_client()
-    # No blocking client of its own per AsyncFulcraAPI: logins it never runs
-    # would use the shared sync one; refreshes go through the async one.
-    assert a.oidc.http_client is credentials.http_client()
-
-
-async def test_async_client_has_the_sync_clients_settings(monkeypatch):
+    await credentials.close_async_http_client()
     monkeypatch.setattr(settings, "http_timeout_seconds", 45.0)
     client = credentials.async_http_client()
-    assert client.timeout.read == 45.0 and client.timeout.connect == 10.0
+    assert client.timeout.read == 45.0 and client.timeout.connect == 10.0  # connecting never waits longer
     assert client.follow_redirects
 
 
-async def test_async_requests_keep_their_own_credentials_and_no_cookies(api_server):
-    import asyncio
+async def test_concurrent_requests_keep_their_own_credentials_and_no_cookies(api_server):
+    async def answer(request):
+        await asyncio.sleep(0.005)  # let requests overlap
+        return httpx.Response(
+            200, json={}, headers={"Set-Cookie": "session=x; Domain=api.fulcradynamics.com; Path=/"})
 
-    api_server.answer = lambda request: httpx.Response(
-        200, json={}, headers={"Set-Cookie": "session=x; Domain=api.fulcradynamics.com; Path=/"})
-    users = [f"user-{i}" for i in range(20)]
-    clients = [await hosted_async(user) for user in users]
+    api_server.answer = answer
+    users = [f"user-{i}" for i in range(40)]
+    clients = [hosted(user) for user in users]
 
     await asyncio.gather(*(
         c.fulcra_api("/user/v1alpha1/info", query={"who": u}) for c, u in zip(clients, users)
@@ -158,18 +92,19 @@ async def test_async_requests_keep_their_own_credentials_and_no_cookies(api_serv
     seen = {r.url.params["who"]: r.headers["Authorization"] for r in api_server.requests}
     assert seen == {u: "Bearer " + _unsigned_jwt({"fulcradynamics.com/userid": u}) for u in users}
     assert not any("cookie" in r.headers for r in api_server.requests)
+    assert not credentials.async_http_client().cookies
 
 
-async def test_closing_the_async_client_and_a_later_request_opens_another(api_server):
+async def test_closing_ends_the_client_and_a_later_request_opens_another(api_server):
     first = credentials.async_http_client()
     await credentials.close_async_http_client()
     assert first.is_closed
 
-    await (await hosted_async("a")).fulcra_api("/user/v1alpha1/info")
+    await hosted("a").fulcra_api("/user/v1alpha1/info")
     assert credentials.async_http_client() is not first and len(api_server.requests) == 1
 
 
-async def test_the_hosted_app_closes_the_async_client_at_shutdown():
+async def test_the_hosted_app_closes_the_client_at_shutdown():
     from fulcra_mcp.http_server.asgi import app
 
     async with app.router.lifespan_context(app):
@@ -177,7 +112,7 @@ async def test_the_hosted_app_closes_the_async_client_at_shutdown():
     assert client.is_closed
 
 
-async def test_a_file_links_client_acts_for_its_grant_on_the_shared_async_client(monkeypatch, api_server):
+async def test_a_file_links_client_acts_for_its_grant_on_the_shared_client(monkeypatch, api_server):
     token = _unsigned_jwt({"fulcradynamics.com/userid": "link-owner"})
 
     class Provider:

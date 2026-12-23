@@ -1,9 +1,7 @@
-from conftest import sdk_fake
-
 """Real HTTP MCP auth boundary, synthetic backend only (no live accounts)."""
 import json
 
-from fulcra_api.core import FulcraAPI
+from conftest import sdk_fake
 from test_stateless import INITIALIZE, mcp_client
 
 from fulcra_mcp import credentials
@@ -11,7 +9,7 @@ from fulcra_mcp.settings import settings
 
 
 async def test_contact_identifier_http_auth_and_contract(tmp_path, monkeypatch):
-    fake = sdk_fake(FulcraAPI)
+    fake = sdk_fake()
     fake.get_fulcra_userid.return_value = 'own'
     type_id = 'MomentAnnotation/12345678-1234-4234-8234-123456789abc'
     entry = {'id': type_id, 'fulcra_userid': 'own', 'name': 'Mesh Outbox', 'description': 'Prose'}
@@ -26,7 +24,7 @@ async def test_contact_identifier_http_auth_and_contract(tmp_path, monkeypatch):
                            'spec': None, 'measurement_spec': None, 'tags': []})
     fake.fulcra_api.side_effect = transport
     monkeypatch.setattr(settings, 'fulcra_environment', 'test')
-    monkeypatch.setattr(credentials, '_hosted_api', lambda access_token, expires_at: fake)
+    monkeypatch.setattr(credentials, '_hosted_async_api', lambda access_token, expires_at: fake)
     call = {'name': 'set_contact_identifier', 'arguments': {'data_type': type_id, 'identifier': 'Travel'}}
     async with mcp_client(tmp_path) as http:
         async def rpc(method, params):
