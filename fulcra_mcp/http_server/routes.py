@@ -6,7 +6,6 @@ import urllib.parse
 from pathlib import Path
 
 import anyio
-import anyio.to_thread
 import structlog
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -81,7 +80,7 @@ async def server_card_preflight() -> Response:
 
 
 @router.get("/files/download/{token}")
-def file_download(token: str) -> Response:
+async def file_download(token: str) -> Response:
     """Serve a link made by read_file(as_link=True): the file, as an attachment.
 
     The link is the only credential, so it's short-lived; it acts for the login
@@ -93,7 +92,7 @@ def file_download(token: str) -> Response:
             status_code=410,
             media_type="text/plain",
         )
-    fulcra = fulcra_for_grant(target["grant_id"])
+    fulcra = await fulcra_for_grant(target["grant_id"])
     if fulcra is None:
         return Response(
             "The Fulcra sign-in behind this link has ended. Reconnect Fulcra and ask for a new link.",
@@ -101,7 +100,7 @@ def file_download(token: str) -> Response:
             media_type="text/plain",
         )
     try:
-        upstream = fulcra.files.download(
+        upstream = await fulcra.files.download(
             target["file_id"], fulcra_userid=target.get("fulcra_userid")
         )
     except Exception as exc:
@@ -130,9 +129,6 @@ def file_download(token: str) -> Response:
     )
 
 
-DOWNLOAD_CHUNK_BYTES = 256 * 1024
-
-
 class _UpstreamFileResponse(StreamingResponse):
     """Streams a Fulcra download, and closes it however the response ends.
 
@@ -141,7 +137,7 @@ class _UpstreamFileResponse(StreamingResponse):
     iterator nor runs a background task, so the close is done here."""
 
     def __init__(self, upstream, **kwargs):
-        super().__init__(iter(lambda: upstream.read(DOWNLOAD_CHUNK_BYTES), b""), **kwargs)
+        super().__init__(upstream.aiter_bytes(), **kwargs)
         self.upstream = upstream
 
     async def __call__(self, scope, receive, send) -> None:
@@ -150,7 +146,8 @@ class _UpstreamFileResponse(StreamingResponse):
         finally:
             # Shielded: on a disconnect this runs while being cancelled.
             with anyio.CancelScope(shield=True):
-                await anyio.to_thread.run_sync(self.upstream.close)
+                await self.body_iterator.aclose()
+                await self.upstream.aclose()
 
 
 @router.put("/files/upload/{token}")
@@ -159,8 +156,8 @@ async def file_upload(token: str, request: Request) -> Response:
     e.g. with `curl -T report.xlsx <link>`. The link is the only credential, so
     it's short-lived; it acts for the login that made it."""
 
-    def fulcra_for(grant_id: str):
-        fulcra = fulcra_for_grant(grant_id)
+    async def fulcra_for(grant_id: str):
+        fulcra = await fulcra_for_grant(grant_id)
         if fulcra is None:
             raise file_transfer.LinkUploadError(
                 410, "The Fulcra sign-in behind this link has ended. Reconnect Fulcra and ask for a new link."
