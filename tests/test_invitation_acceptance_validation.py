@@ -86,3 +86,13 @@ async def test_openai_standing_generic_acceptance_openai_match(accounts):
     assert recovery['status'] != 'introduction_posted' and b.writes == before
     with pytest.raises(PermissionError):
         a.read_records(PEER, accepted['data_type'])
+
+
+@pytest.mark.parametrize('details', ['{"version":1,"acceptance":null}', '{"version":1,"acceptance":'])
+async def test_malformed_owned_channel_does_not_block_acceptance(accounts, details):
+    a, b, active = accounts
+    a.create_data_type('Event', dict(name='Broken', record_spec={'schema': connections.CHANNEL_FIELDS},
+        description='Agent contact channel Connection details: ' + details))
+    args = dict(inviter_userid=PEER, topic='handshake ' + 'a'*32, sender='Agent', introduction='Hello')
+    async with Client(mcp) as client:
+        assert (await call(client, 'accept_agent_invitation', **args))['status'] == 'introduction_posted'

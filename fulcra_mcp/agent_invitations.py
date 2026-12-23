@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import secrets
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from threading import RLock
@@ -78,7 +79,7 @@ def _history(api, owner, channel, start=None, end=None):
 
 
 class _IncompatibleChannel(ValueError):
-    """A resolved Event schema is not a messaging channel."""
+    """Not an active messaging channel: missing, archived or another schema."""
 
 
 def _channel(api, owner, data_type, own=False):
@@ -86,7 +87,12 @@ def _channel(api, owner, data_type, own=False):
     from .mentions import _compatible_schema
     if not isinstance(data_type, str) or not re.fullmatch('Event/' + UUID_PATTERN, data_type):
         raise ValueError('Exact Event channel required.')
-    entry = channel_entry(api, owner, data_type)
+    try:
+        entry = channel_entry(api, owner, data_type)
+    except json.JSONDecodeError:
+        raise  # A garbled read, not a missing channel.
+    except ValueError as exc:
+        raise _IncompatibleChannel(str(exc)) from None
     schema = api.v1_catalog_schema(data_type, 'v1', fulcra_userid=owner)
     if not isinstance(schema, dict) or not isinstance(schema.get('properties'), dict):
         raise ValueError('Incomplete channel schema.')
@@ -98,29 +104,35 @@ def _channel(api, owner, data_type, own=False):
     return entry
 
 
+def _event_id(value):
+    return isinstance(value, str) and re.fullmatch('Event/' + UUID_PATTERN, value) is not None
+
+
 def _check(channel, invite, outboxes):
-    if (not re.fullmatch('Event/' + UUID_PATTERN, channel) or not isinstance(invite, dict)
+    if (not _event_id(channel) or not isinstance(invite, dict)
             or not isinstance(invite.get('code'), str) or not CODE.fullmatch(invite['code'])
             or invite.get('state') not in ('prepared', 'consumed', 'completed')):
         raise ValueError('Invalid invitation.')
     if invite['state'] != 'prepared' and (not _uuid(invite.get('peer_userid'))
-            or not re.fullmatch('Event/' + UUID_PATTERN, invite.get('incoming_data_type', ''))):
+            or not _event_id(invite.get('incoming_data_type'))):
         raise ValueError('Invalid invitation binding.')
+    if not isinstance(invite.get('responses', {}), dict):
+        raise ValueError('Invalid invitation responses.')
     prefix = invite.get('prefix', 'handshake')
     if prefix not in ('handshake', 'open_invitation'):
         raise ValueError('Invalid invitation prefix.')
     if prefix == 'open_invitation':
-        if invite['state'] != 'prepared' or not isinstance(invite.get('responses'), dict):
+        if invite['state'] != 'prepared' or 'responses' not in invite:
             raise ValueError('Invalid open invitation.')
         bound = set()
         for peer, binding in invite['responses'].items():
             if (not _uuid(peer) or not isinstance(binding, dict)
                     or binding.get('state') not in ('creating', 'prepared', 'consumed', 'completed')
-                    or not re.fullmatch('Event/' + UUID_PATTERN, binding.get('incoming_data_type', ''))):
+                    or not _event_id(binding.get('incoming_data_type'))):
                 raise ValueError('Invalid open invitation binding.')
             if binding['state'] != 'creating':
-                outbox = binding.get('data_type', '')
-                if not re.fullmatch('Event/' + UUID_PATTERN, outbox) or outbox in outboxes | bound:
+                outbox = binding.get('data_type')
+                if not _event_id(outbox) or outbox in outboxes | bound:
                     raise ValueError('Invalid individual outbox.')
                 bound.add(outbox)
         outboxes |= bound
@@ -155,9 +167,11 @@ def _state(api):
             logger.warning('Skipping malformed invitation on %s: %s', channel, exc)
             continue
         document['invitations'][channel] = invite
-    codes = [invite['code'] for invite in document['invitations'].values()]
-    if len(set(codes)) != len(codes):
-        raise ValueError('Duplicate invitation codes.')
+    codes = Counter(invite['code'] for invite in document['invitations'].values())
+    for channel, invite in list(document['invitations'].items()):
+        if codes[invite['code']] > 1:
+            logger.warning('Skipping invitation on %s: its code is saved on another channel', channel)
+            del document['invitations'][channel]
     return own, entries, document
 
 
@@ -255,15 +269,8 @@ def _evidence(api, own, prefix='handshake'):
                 continue
         with _checking('handshake_history'):
             rows = _history(api, owner, channel, min(windows.values()), end)
-            if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
-                raise ValueError('Incomplete handshake history.')
-        with _checking('handshake_timestamps'):
-            timed = []
-            for row in rows:
-                stamp = datetime.fromisoformat(row['start_time'].replace('Z', '+00:00'))
-                if stamp.tzinfo is None:
-                    raise ValueError('Invalid handshake timestamp.')
-                timed.append((stamp, row))
+        # A malformed record is no evidence; it must not hide the channel's other records.
+        timed = [(stamp, row) for row in rows if (stamp := _stamp(row))]
         matched = set()
         for stamp, row in sorted(timed, key=lambda item: item[0]):
             topic = row.get('topic', '')
@@ -277,6 +284,14 @@ def _evidence(api, own, prefix='handshake'):
     if prefix == 'open_invitation':
         return evidence
     return {code: peers[0][:2] for code, peers in evidence.items() if len(peers) == 1}
+
+
+def _stamp(row):
+    try:
+        stamp = datetime.fromisoformat(row['start_time'].replace('Z', '+00:00'))
+    except (TypeError, KeyError, AttributeError, ValueError):
+        return None
+    return stamp if stamp.tzinfo else None
 
 
 def _open_peer(api, own, code, peer):

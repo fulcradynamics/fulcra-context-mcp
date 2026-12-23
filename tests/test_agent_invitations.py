@@ -253,15 +253,14 @@ def test_incoming_grant_must_remain_narrow_and_direct(api, change):
 
 
 @pytest.mark.parametrize('stamp', [None, 'private body', '2026-10-01T00:00:00'])
-def test_invalid_record_timestamp_fails_closed(api, stamp):
+def test_invalid_record_timestamp_is_no_evidence(api, stamp):
     code = invitations.prepare(api, OUT)['code']
     handshake(api, code)
     api.rows[(PEER, IN)][0]['start_time'] = stamp
-    result = invitations.match(api)
-    assert result['status'] == 'unavailable'
-    assert result['diagnostic']['stage'] == 'handshake_timestamps'
-    assert 'private body' not in json.dumps(result)
+    assert invitations.match(api)['results'][0]['status'] == 'pending'
     api.create_datashare.assert_not_called()
+    api.rows[(PEER, IN)].append(dict(api.rows[(PEER, IN)][0], start_time='2026-10-01T00:00:00Z'))
+    assert invitations.match(api)['results'][0]['status'] == 'matched'
 
 
 def test_http_history_failure_is_sanitized_and_preserves_prepared_consent(api, caplog):
@@ -306,10 +305,10 @@ def test_codes_are_unique_and_collision_fails_closed(api, monkeypatch):
     assert invitations.prepare(api, second)['code'] != code
 
 
-def test_duplicate_stored_code_fails_closed(api):
+def test_duplicate_stored_code_matches_neither_channel(api):
     code = invitations.prepare(api, OUT)['code']; handshake(api, code)
     api.catalog.append(dict(api.catalog[0], id=OUT[:-1] + '1'))
-    assert invitations.match(api)['status'] == 'unavailable'
+    assert invitations.match(api)['results'] == []
     api.create_datashare.assert_not_called()
 
 
@@ -446,16 +445,25 @@ def test_create_rejects_bad_recipient_id_before_writing(creating):
     creating.create_data_type.assert_not_called()
 
 
-@pytest.mark.parametrize('saved', [
-    'Connection details: {"version":1,"invitation":{"code":"' + 'a' * 32 + '","state":"prepared","prefix":"open_invitation"}}',
-    'Connection details: {"version":1,"invitation":',
+def _saved(invitation):
+    return 'Connection details: {"version":1,"invitation":' + invitation + '}'
+
+
+@pytest.mark.parametrize('saved, copies', [
+    (_saved('{"code":"' + 'a' * 32 + '","state":"prepared","prefix":"open_invitation"}'), 1),
+    (_saved('{"code":"' + 'a' * 32 + '","state":"prepared","responses":null}'), 1),
+    (_saved('{"code":"' + 'a' * 32 + '","state":"completed","peer_userid":"' + PEER + '","incoming_data_type":null}'), 1),
+    (_saved('{"code":"' + 'a' * 32 + '","state":"prepared","prefix":"open_invitation","responses":{"' + PEER
+            + '":{"state":"prepared","incoming_data_type":"' + IN + '","data_type":null}}}'), 1),
+    (_saved('{"code":"' + 'a' * 32 + '","state":"prepared"}'), 2),
+    ('Connection details: {"version":1,"invitation":', 1),
 ])
-def test_malformed_invitation_does_not_block_others_and_is_not_replaced(api, saved):
-    bad = 'Event/00000000-0000-4000-8000-000000000030'
-    api.catalog.append(dict(channel(bad, OWN), description='Agent contact channel ' + saved))
+def test_malformed_invitation_does_not_block_others_and_is_not_replaced(api, saved, copies):
+    bad = ['Event/00000000-0000-4000-8000-00000000003' + str(n) for n in range(copies)]
+    api.catalog.extend(dict(channel(id, OWN), description='Agent contact channel ' + saved) for id in bad)
     code = invitations.prepare(api, OUT)['code']
     handshake(api, code)
     assert invitations.match(api)['results'][0]['status'] == 'matched'
     with pytest.raises(ValueError):
-        invitations.prepare(api, bad)
-    assert api.catalog[-1]['description'] == 'Agent contact channel ' + saved
+        invitations.prepare(api, bad[0])
+    assert all(e['description'] == 'Agent contact channel ' + saved for e in api.catalog if e['id'] in bad)
