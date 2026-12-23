@@ -3,10 +3,9 @@
 import json
 
 import pytest
-from fulcra_api.exceptions import FulcraTimeoutError
+from conftest import download, http_error
 from fastmcp.exceptions import ToolError
-
-from conftest import http_error
+from fulcra_api.exceptions import FulcraTimeoutError
 
 PARTNER = "11111111-2222-3333-4444-555555555555"
 ME = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -280,10 +279,9 @@ async def test_list_files_without_user_id_keeps_old_error(call, fake_fulcra):
 
 
 async def test_read_file_passes_user_id_to_resolve_and_download(call, fake_fulcra):
-    import io
 
     fake_fulcra.files.resolve.return_value = [{"id": "f1"}]
-    fake_fulcra.files.download.return_value = io.BytesIO(b"hello")
+    fake_fulcra.files.download.return_value = download(b"hello")
     text = await call("read_file", {"path": "/shared/x.txt", "fulcra_userid": PARTNER})
     assert text.endswith("hello")
     fake_fulcra.files.resolve.assert_called_once_with("/shared/x.txt", fulcra_userid=PARTNER)
@@ -419,14 +417,10 @@ async def test_include_shared_does_not_block_the_event_loop(call, fake_fulcra):
     loop_thread = threading.get_ident()
     seen_threads: list[int] = []
 
-    def slow_updates(s, e, fulcra_userid=None):
+    async def slow_updates(s, e, fulcra_userid=None):
         seen_threads.append(threading.get_ident())
-
-        async def answer():  # the async client waits on the loop
-            await asyncio.sleep(0.05)
-            return {"data_types": {}, "file_changes": []}
-
-        return answer()
+        await asyncio.sleep(0.05)  # the async client waits on the loop
+        return {"data_types": {}, "file_changes": []}
 
     fake_fulcra.get_fulcra_userid.return_value = ME
     fake_fulcra.shares.list_incoming.return_value = _incoming(PARTNER, PEER2, "3" * 36, "4" * 36)

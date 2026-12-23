@@ -6,7 +6,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from conftest import SYNTHETIC_TOKEN, real_sdk
+from conftest import SYNTHETIC_TOKEN, real_sdk, serving
 
 from fulcra_mcp import tools
 from fulcra_mcp.contact_identifier import write_contact_identifier
@@ -57,7 +57,7 @@ def backend(monkeypatch):
             return httpx.Response(200, content=state['raw_response'])
         return httpx.Response(200, json=state['row'])
 
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     return state
 
 

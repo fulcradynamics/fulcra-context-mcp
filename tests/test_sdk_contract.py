@@ -1,6 +1,6 @@
 """Happy-path contract tests: every tool reaches the SDK method it depends on.
 
-The `fake_fulcra` fixture is autospec'd against `fulcra_api.core.FulcraAPI`, so
+The `fake_fulcra` fixture is autospec'd against `AsyncFulcraAPI`, so
 each case here fails if a future SDK release renames a method or changes its
 signature. That is the gap that let MCP 0.3.0 ship calling a method fulcra-api
 0.1.42 no longer had. Behavioural detail belongs in test_tool_quality.py; these
@@ -346,12 +346,12 @@ def test_the_server_calls_no_deprecated_sdk_method():
     import fulcra_api.connections
     import fulcra_api.data_type_management
     import fulcra_api.records
-    from fulcra_api.core import FulcraAPI
+    from fulcra_api.client import AsyncFulcraAPI
 
     def deprecated(owner):
         return {name for name in dir(owner) if getattr(getattr(owner, name, None), "__deprecated__", None)}
 
-    client_methods = deprecated(FulcraAPI)
+    client_methods = deprecated(AsyncFulcraAPI)
     helpers = {
         module.__name__.rsplit(".", 1)[1]: deprecated(module)
         for module in (fulcra_api.connections, fulcra_api.data_type_management, fulcra_api.records)

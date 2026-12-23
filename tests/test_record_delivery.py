@@ -60,7 +60,7 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
     import httpx
     from fastmcp import Client
 
-    from conftest import SYNTHETIC_TOKEN, real_sdk
+    from conftest import SYNTHETIC_TOKEN, awaiting, real_sdk
     from fulcra_mcp.servers.fulcra import create_server
     from fulcra_mcp.servers.openai import create_server as create_openai_server
     from fulcra_mcp.servers.claude import create_server as create_claude_server
@@ -76,7 +76,7 @@ async def test_delivery_discovery_and_sdk_transport(fake_fulcra, monkeypatch, en
         return httpx.Response(200, json={"upload_id": "offline-upload"})
 
     api = real_sdk(storage)
-    fake_fulcra.records.upload.side_effect = api.records.upload
+    fake_fulcra.records.upload.side_effect = awaiting(api.records.upload)
     async with Client(factories[endpoint]()) as client:
         tool = next(t for t in await client.list_tools() if t.name == 'record_data')
         prop = tool.input_schema['properties']['delivery']

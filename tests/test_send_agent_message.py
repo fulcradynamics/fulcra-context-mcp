@@ -2,13 +2,13 @@
 import json
 import pytest
 from fulcra_mcp import tools
-from conftest import records_from
+from conftest import records_from, serving
 from test_connection_send import API, OUT, OWN, PEER, MID, TARGET
 
 @pytest.fixture
 def connected(monkeypatch):
     api = API()
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     def own_records(api, entry, *args, **kwargs):
         assert entry['fulcra_userid'] == OWN, 'Sending must not retrieve peer records'
         assert entry['id'] == OUT

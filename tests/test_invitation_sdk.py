@@ -6,7 +6,6 @@ from urllib.parse import parse_qs
 import httpx
 import promql_parser
 import pytest
-from conftest import as_async
 from conftest import real_sdk
 from fulcra_api import connections
 from fulcra_mcp import agent_invitations as invitations
@@ -98,21 +97,21 @@ async def test_sdk_invitation_transport_owner_scope_and_partial_reads(monkeypatc
         else:
             raise AssertionError((method, path, query))
         return httpx.Response(200, content=json.dumps(value).encode())
-    prepared = await invitations.prepare(as_async(api), OUT, open_invitation=open_invitation)
+    prepared = await invitations.prepare(api, OUT, open_invitation=open_invitation)
     rows.append(dict(id=PEER, kind='message', sender='Agent', body='hello',
                      topic=prepared['topic'], start_time='2026-10-01T02:00:00.123456+02:00',
                      end_time='2026-10-01T02:00:00.123456+02:00'))
     if earlier:
         # Appended out of order, before Unix epoch/pandas' nanosecond range.
         rows.append(dict(rows[0], id=OWN, start_time='0001-01-02T00:00:00Z', topic='hello'))
-    result = await invitations.match(as_async(api))
+    result = await invitations.match(api)
     if partial:
         assert result['status'] == 'unavailable' and outgoing == []
         assert result['diagnostic'] == {'stage': 'handshake_history', 'category': 'validation'}
 
     else:
         assert result['results'][0]['status'] == 'matched'
-        assert (await invitations.match(as_async(api)))['results'] == []
+        assert (await invitations.match(api))['results'] == []
         assert len(outgoing) == 1
         post = next(i for i, c in enumerate(calls) if c[:2] == ('POST', '/user/v1/datashare'))
         assert any(c[:2] == ('GET', '/user/v1/datashare') for c in calls[post + 1:])

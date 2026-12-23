@@ -1,15 +1,14 @@
 """Actual public share projection consumed by both native discovery implementations."""
 import json
-from pathlib import Path
 import subprocess
-from unittest.mock import Mock
+from pathlib import Path
 
 import pytest
-from conftest import as_async
+from conftest import sdk_fake
 
-from fulcra_mcp.tools import _slim_share
-from fulcra_mcp.mentions import _thread_labels, CHANNEL_SCHEMA
 from fulcra_mcp.contact_preferences import _check_state_shares
+from fulcra_mcp.mentions import CHANNEL_SCHEMA, _thread_labels
+from fulcra_mcp.tools import _slim_share
 
 ROOT = Path(__file__).resolve().parents[1]
 OWN = '00000000-0000-4000-8000-000000000001'
@@ -58,6 +57,6 @@ def test_non_event_grants_do_not_block_discovery(selectors, valid):
 
 @pytest.mark.parametrize('selectors', [[], ['file:/a'], ['filehistory:/a']])
 async def test_raw_private_checker_accepts_non_event_grants(selectors):
-    api = Mock()
+    api = sdk_fake()
     api.shares.list_outgoing.return_value = [dict(share_all_data=False, fulcra_data_types=selectors)]
-    await _check_state_shares(as_async(api), {'id': TYPE})
+    await _check_state_shares(api, {'id': TYPE})

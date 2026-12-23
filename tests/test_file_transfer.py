@@ -10,6 +10,7 @@ import time
 
 import anyio
 import pytest
+from conftest import download
 from fastapi.testclient import TestClient
 from fulcra_api.client import FileDownload
 from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
@@ -17,7 +18,6 @@ import httpx
 from openpyxl import Workbook
 
 import fulcra_mcp.file_transfer as ft
-from conftest import as_async
 from fulcra_mcp.settings import settings
 
 FILE = {"id": "f-1", "name": "q3.xlsx", "path": "/reports", "size": 11}
@@ -30,7 +30,7 @@ def state_dir(tmp_path, monkeypatch):
 
 
 def _download_returns(fake_fulcra, data: bytes):
-    fake_fulcra.files.download.return_value = io.BytesIO(data)
+    fake_fulcra.files.download.return_value = download(data)
 
 
 def _xlsx() -> bytes:
@@ -99,12 +99,12 @@ async def test_a_file_larger_than_its_record_says_is_refused_unread(client, fake
     to the limit, never the whole file."""
     monkeypatch.setattr(ft, "MAX_RESOURCE_BYTES", 10)
     fake_fulcra.files.resolve.return_value = [dict(FILE, size=None)]
-    download = LimitedResponse(b"x" * 100)
-    fake_fulcra.files.download.return_value = download
+    response = LimitedResponse(b"x" * 100)
+    fake_fulcra.files.download.return_value = response
 
     with pytest.raises(Exception, match="as_link=true"):
         await client.read_resource("fulcra://files/reports/q3.xlsx")
-    assert download.asked == [11] and download.closed
+    assert response.asked == [11] and response.closed
 
 
 # --- the panel -------------------------------------------------------------------
@@ -460,7 +460,7 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
         {"grant_id": "g", "file_id": "f-1", "fulcra_userid": None, "name": "Q3 résumé.xlsx", "expires_at": time.time() + 60},
     )
     async def fulcra_for_grant(grant_id):
-        return as_async(fake_fulcra)
+        return fake_fulcra
 
     monkeypatch.setattr(routes, "fulcra_for_grant", fulcra_for_grant)
     upstream = FileDownload(httpx.Response(
@@ -558,16 +558,20 @@ async def test_read_file_returns_a_spreadsheet_as_csv(call, fake_fulcra):
     assert '"say ""hi"", ok"' in text
 
 
-class LimitedResponse(io.BytesIO):
+class _Recording(FileDownload):
     """A download that records how much was asked of it."""
 
-    def __init__(self, data):
-        super().__init__(data)
-        self.asked = []
+    asked: list[int]
 
-    def read(self, size=-1):
+    async def aread(self, size=-1):
         self.asked.append(size)
-        return super().read(size)
+        return await super().aread(size)
+
+
+def LimitedResponse(data: bytes) -> _Recording:
+    response = download(data, _Recording)
+    response.asked = []
+    return response
 
 
 def _sparse_xlsx(far_cell: str) -> bytes:

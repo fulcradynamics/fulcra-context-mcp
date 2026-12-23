@@ -24,8 +24,6 @@ from pydantic import AfterValidator, Field
 
 from ..compact_tools import CompactTools
 from ..credentials import get_async_fulcra_object
-# No tool uses the sync client now; tests still install their fake here.
-from ..credentials import get_fulcra_object  # noqa: F401
 from ..contact_identifier import parse_contact_identifier, validate_identifier, write_contact_identifier
 from ..connection_compatibility import LEGACY_OUTBOX_PATTERN
 from ..settings import settings

@@ -1,7 +1,8 @@
 import importlib
 import json
-from unittest.mock import MagicMock
+
 import pytest
+from conftest import sdk_fake, serving
 
 import fulcra_mcp.tools as tools
 
@@ -10,7 +11,7 @@ TYPE_ID = 'MomentAnnotation/12345678-1234-4234-8234-123456789abc'
 
 @pytest.fixture
 def api(monkeypatch):
-    api = MagicMock()
+    api = sdk_fake()
     api.get_fulcra_userid.return_value = 'own'
     api.entry = {'id': TYPE_ID, 'fulcra_userid': 'own', 'name': 'Mesh Outbox — peer',
                  'api_version': 'v1alpha1', 'description': 'Keep prose\n  exactly.',
@@ -26,7 +27,7 @@ def api(monkeypatch):
                            'annotation_type': 'moment', 'spec': None,
                            'measurement_spec': None, 'tags': []})
     api.fulcra_api.side_effect = transport
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     return api
 
 
@@ -85,7 +86,7 @@ async def test_tool_requires_auth(monkeypatch):
     from fastmcp.exceptions import ToolError
     def denied():
         raise ToolError('not connected')
-    monkeypatch.setattr(tools, 'get_fulcra_object', denied)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(denied))
     with pytest.raises(ToolError, match='not connected'):
         await tools.set_contact_identifier(TYPE_ID, 'Travel')
 

@@ -111,7 +111,6 @@ def create(servers: dict[str, FastMCP]) -> FastAPI:
         try:
             async with AsyncExitStack() as stack:
                 # Closed after the servers stop, so no request is still using them.
-                stack.callback(credentials.close_http_client)
                 stack.push_async_callback(credentials.close_async_http_client)
                 stack.push_async_callback(file_transfer.close_storage_client)
                 for asgi_app in asgi_apps.values():

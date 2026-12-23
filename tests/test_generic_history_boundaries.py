@@ -9,7 +9,7 @@ from urllib.parse import parse_qs
 import httpx
 import promql_parser
 import pytest
-from conftest import real_sdk, use_sdk_through
+from conftest import real_sdk, use_sdk_through, serving
 from fulcra_mcp import tools
 
 TYPE = 'Event/00000000-0000-4000-8000-000000000010'
@@ -20,7 +20,7 @@ UTC = timezone.utc
 async def test_century_windows_real_sdk_and_lossless_rows(call, monkeypatch):
     api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': '00000000-0000-4000-8000-000000000001'})
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     windows = []
     row = dict(id='first', kind='ack', start_time='0001-01-01T00:00:00.123456Z',
                end_time='0001-01-01T00:00:00.123456Z', extra={'keep': [None, 4]})

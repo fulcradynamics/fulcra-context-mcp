@@ -4,17 +4,16 @@ import asyncio
 import inspect
 import threading
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock
 
 import pytest
 from fastmcp import Client
 from fastmcp.tools.function_tool import FunctionTool
 from fulcra_api.credentials import FulcraCredentials
 
-from fulcra_mcp import tools
 from fulcra_mcp.apps import app_mcp
 from fulcra_mcp.fulcra_settings import settings_mcp
 from fulcra_mcp.servers import all_servers
+
 mcp = all_servers()["fulcra"]
 from fulcra_mcp.mentions import mentions_mcp
 from fulcra_mcp.servers.openai import openai_tools
@@ -107,13 +106,6 @@ async def test_async_tools_do_their_blocking_work_off_the_event_loop(fake_fulcra
 
     async with Client(mcp) as client:
         started = (await client.call_tool("start_file_upload", {"path": "/a.txt", "size": 3})).structured_content
-        real_get_fulcra = tools.get_fulcra_object
-
-        def not_on_the_loop():
-            assert threading.get_ident() != loop_thread, "sync Fulcra client used on the event loop"
-            return real_get_fulcra()
-
-        monkeypatch.setattr(tools, "get_fulcra_object", not_on_the_loop)
         done = (await client.call_tool("upload_file_chunk", {
             "upload_id": started["upload_id"], "offset": 0, "data": base64.b64encode(b"abc").decode(),
         })).structured_content
@@ -149,17 +141,13 @@ async def test_concurrent_async_tool_calls_overlap_on_the_event_loop(fake_fulcra
     started = [asyncio.Event(), asyncio.Event()]
     threads_seen = []
 
-    def user_info():
+    async def user_info():
         threads_seen.append(threading.get_ident())
         mine = started[len(threads_seen) - 1]
         mine.set()
-
-        async def answer():
-            # Times out if the calls run one after the other.
-            await asyncio.wait_for(asyncio.gather(*(e.wait() for e in started)), timeout=2.0)
-            return {"timezone": "America/New_York"}
-
-        return answer()
+        # Times out if the calls run one after the other.
+        await asyncio.wait_for(asyncio.gather(*(e.wait() for e in started)), timeout=2.0)
+        return {"timezone": "America/New_York"}
 
     fake_fulcra.user.info.side_effect = user_info
 
@@ -177,8 +165,9 @@ async def test_concurrent_async_tool_calls_overlap_on_the_event_loop(fake_fulcra
 
 
 async def test_get_async_fulcra_object_reads_stdio_credentials_off_the_event_loop(monkeypatch):
-    """Locally, the async client's credentials come from the credentials file
-    (and maybe a refresh), read in a worker thread, as for sync tools."""
+    """Locally, the client's credentials come from the credentials file, read
+    in a worker thread; the client keeps the file, so a later refresh is
+    saved for the CLI."""
     from fulcra_api.client import AsyncFulcraAPI
 
     from fulcra_mcp import credentials
@@ -190,18 +179,18 @@ async def test_get_async_fulcra_object_reads_stdio_credentials_off_the_event_loo
         access_token_expiration=datetime.now(UTC) + timedelta(hours=1),
     )
 
-    def tracking_stdio_fulcra():
+    def tracking_load():
         seen.append(threading.get_ident())
-        return MagicMock(fulcra_credentials=creds)
+        return creds
 
-    monkeypatch.setattr(credentials, "_stdio_fulcra", tracking_stdio_fulcra)
+    monkeypatch.setattr(credentials, "_load_stdio_credentials", tracking_load)
 
     api = await credentials.get_async_fulcra_object()
 
     assert len(seen) == 1 and seen[0] != loop_thread
     assert isinstance(api, AsyncFulcraAPI)
     assert api.fulcra_credentials is creds
-    assert api.credentials_store is not None  # a later refresh is saved for the CLI
+    assert api.credentials_store is not None
     assert api.http_client is credentials.async_http_client()
 
 
