@@ -187,11 +187,11 @@ async def test_real_sdk_uses_authenticated_private_file_transport(monkeypatch):
     body = ('```json\n' + json.dumps(payload) + '\n```').encode()
     closed = []
 
-    class Body(httpx.SyncByteStream):
-        def __iter__(self):
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
             yield body
 
-        def close(self):
+        async def aclose(self):
             closed.append(True)
 
     def transport(request):
