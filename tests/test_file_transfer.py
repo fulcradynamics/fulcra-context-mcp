@@ -11,11 +11,13 @@ import time
 import anyio
 import pytest
 from fastapi.testclient import TestClient
+from fulcra_api.client import FileDownload
 from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
 import httpx
 from openpyxl import Workbook
 
 import fulcra_mcp.file_transfer as ft
+from conftest import as_async
 from fulcra_mcp.settings import settings
 
 FILE = {"id": "f-1", "name": "q3.xlsx", "path": "/reports", "size": 11}
@@ -441,9 +443,13 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
         "tok",
         {"grant_id": "g", "file_id": "f-1", "fulcra_userid": None, "name": "Q3 résumé.xlsx", "expires_at": time.time() + 60},
     )
-    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: fake_fulcra)
-    upstream = io.BytesIO(b"spreadsheet")
-    upstream.headers = {"Content-Length": "11"}
+    async def fulcra_for_grant(grant_id):
+        return as_async(fake_fulcra)
+
+    monkeypatch.setattr(routes, "fulcra_for_grant", fulcra_for_grant)
+    upstream = FileDownload(httpx.Response(
+        200, headers={"Content-Length": "11"}, stream=_AsyncBody([b"spread", b"sheet"])
+    ))
     fake_fulcra.files.download.return_value = upstream
 
     response = TestClient(app).get("/files/download/tok")
@@ -452,20 +458,29 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
     assert "attachment" in response.headers["content-disposition"]
     assert "filename*=UTF-8''Q3%20r%C3%A9sum%C3%A9.xlsx" in response.headers["content-disposition"]
     assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
-    assert upstream.closed
+    assert upstream.closed and upstream.response.stream.closed
 
 
-class _Download(io.RawIOBase):
+class _AsyncBody(httpx.AsyncByteStream):
+    """A response body as it arrives from Fulcra, in chunks; endless without any."""
+
+    def __init__(self, chunks=None):
+        self.chunks, self.closed = chunks, False
+
+    async def __aiter__(self):
+        if self.chunks is None:
+            while True:
+                yield b"x" * 1024
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self):
+        self.closed = True
+
+
+def _Download():
     """A download that never ends, as one still arriving would look."""
-
-    headers = {}
-
-    def readable(self):
-        return True
-
-    def readinto(self, buffer):
-        buffer[:] = b"x" * len(buffer)
-        return len(buffer)
+    return FileDownload(httpx.Response(200, stream=_AsyncBody()))
 
 
 @pytest.mark.parametrize("spec_version", ["2.4", "2.0"])
@@ -499,7 +514,7 @@ async def test_the_download_route_closes_the_download_when_the_browser_leaves(sp
         except Exception:
             pass  # Starlette's ClientDisconnect, on 2.4
     assert body_parts == 2
-    assert upstream.closed
+    assert upstream.closed and upstream.response.stream.closed
 
 
 def test_an_expired_link_says_so(fake_fulcra):
@@ -747,12 +762,15 @@ def link_uploads(monkeypatch, put_chunks):
 
     sessions = []
 
-    def fake_session(fulcra, path, size, content_type):
+    async def fake_session(fulcra, path, size, content_type):
         sessions.append((path, size, content_type))
         return {"url": "https://storage.example/up", "file": dict(FILE, size=size)}
 
     monkeypatch.setattr(ft, "_create_upload_session", fake_session)
-    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: object())
+    async def fulcra_for_grant(grant_id):
+        return object()
+
+    monkeypatch.setattr(routes, "fulcra_for_grant", fulcra_for_grant)
     monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example")
     token = ft.make_upload_link("/reports/q3.xlsx", "grant-1").rsplit("/", 1)[1]
     return TestClient(app), token, sessions
@@ -865,8 +883,11 @@ async def test_a_body_that_disagrees_with_its_length_is_refused(
         for piece in pieces:
             yield piece
 
+    async def fulcra_for(grant_id):
+        return object()
+
     with pytest.raises(ft.LinkUploadError, match=message):
-        await ft.receive_link_upload(token, length, body(), lambda grant_id: object())
+        await ft.receive_link_upload(token, length, body(), fulcra_for)
     # the link can be used again
     assert ft._load_record("upload_links", token)["state"] == "new"
 
@@ -905,7 +926,10 @@ def test_an_expired_or_ended_upload_link_says_so(link_uploads, monkeypatch, put_
 
     client, token, _ = link_uploads
     unknown = client.put("/files/upload/not-a-token", content=b"abc")
-    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: None)
+    async def ended(grant_id):
+        return None
+
+    monkeypatch.setattr(routes, "fulcra_for_grant", ended)
     ended = client.put(f"/files/upload/{token}", content=b"abc")
 
     assert unknown.status_code == 410 and "expired" in unknown.text
@@ -974,10 +998,11 @@ def _race_two_uploads(token):
         async def body():
             yield b"abc"
 
+        async def fulcra_for(grant_id):
+            return object()
+
         try:
-            outcomes[i] = asyncio.run(
-                ft.receive_link_upload(token, 3, body(), lambda grant_id: object())
-            )
+            outcomes[i] = asyncio.run(ft.receive_link_upload(token, 3, body(), fulcra_for))
         except ft.LinkUploadError as e:
             outcomes[i] = e.status
 

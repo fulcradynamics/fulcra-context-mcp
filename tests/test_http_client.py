@@ -175,3 +175,19 @@ async def test_the_hosted_app_closes_the_async_client_at_shutdown():
     async with app.router.lifespan_context(app):
         client = credentials.async_http_client()
     assert client.is_closed
+
+
+async def test_a_file_links_client_acts_for_its_grant_on_the_shared_async_client(monkeypatch, api_server):
+    token = _unsigned_jwt({"fulcradynamics.com/userid": "link-owner"})
+
+    class Provider:
+        async def upstream_access_token(self, grant_id):
+            return (token, time.time() + 3600) if grant_id == "live" else None
+
+    monkeypatch.setattr(credentials, "oauth_provider", Provider())
+
+    assert await credentials.fulcra_for_grant("ended") is None
+    fulcra = await credentials.fulcra_for_grant("live")
+    assert fulcra.http_client is credentials.async_http_client()
+    await fulcra.fulcra_api("/user/v1alpha1/info")
+    assert api_server.requests[-1].headers["Authorization"] == "Bearer " + token

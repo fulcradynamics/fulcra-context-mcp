@@ -494,7 +494,7 @@ def _require_grant() -> str:
     description="Starts an upload from the file manager panel.",
 )
 @_raising_http_errors
-def start_file_upload(
+async def start_file_upload(
     path: str, size: int, content_type: str | None = None
 ) -> dict:
     """Start uploading a file of any type or size, in chunks, for the file
@@ -510,7 +510,9 @@ def start_file_upload(
         size: File size in bytes.
         content_type: MIME type; guessed if omitted.
     """
-    grant_id = _require_grant()
+    grant_id = await request_grant_id()
+    if grant_id is None:
+        raise ToolError(NO_ACCOUNT)
     path = _file_path(path)
     name = PurePosixPath(path).name
     if not name:
@@ -519,9 +521,12 @@ def start_file_upload(
         raise ToolError(f"size must be between 0 and {MAX_UPLOAD_BYTES} bytes.")
     content_type = content_type or guess_content_type(name)
 
-    response = _create_upload_session(tools.get_fulcra_object(), path, size, content_type)
+    response = await _create_upload_session(
+        await tools.get_async_fulcra_object(), path, size, content_type
+    )
     upload_id = secrets.token_urlsafe(16)
-    _save_record(
+    await anyio.to_thread.run_sync(
+        _save_record,
         "uploads",
         upload_id,
         {
@@ -550,11 +555,11 @@ def _new_file_summary(file: dict) -> dict:
     return {k: v for k, v in _slim_file(file or {}).items() if k != "state"}
 
 
-def _create_upload_session(fulcra, path: str, size: int, content_type: str) -> dict:
+async def _create_upload_session(fulcra, path: str, size: int, content_type: str) -> dict:
     """Start a resumable upload of ``size`` bytes to ``path``. Returns Fulcra's
     response: the upload ``url`` and the new ``file`` record."""
     return json.loads(
-        fulcra.fulcra_api(
+        await fulcra.fulcra_api(
             "/input/v1/file_upload",
             method="POST",
             data={
@@ -836,7 +841,7 @@ async def _send_link_chunk(url: str, pending: bytearray, count: int, sent: int, 
 
 async def receive_link_upload(token: str, length: int | None, body, fulcra_for) -> dict:
     """Save the file PUT to an upload link. ``body`` yields the request's bytes;
-    ``fulcra_for(grant_id)`` gives the client to act as.
+    ``await fulcra_for(grant_id)`` gives the client to act as.
 
     A link saves one file. Once it has, sending to it again returns the same
     result without storing anything, so a retry after a lost reply is safe.
@@ -878,10 +883,8 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
         raise LinkUploadError(409, LINK_BUSY)
     try:
         path = record["path"]
-        fulcra = await anyio.to_thread.run_sync(fulcra_for, record["grant_id"])
-        session = await anyio.to_thread.run_sync(
-            _create_upload_session, fulcra, path, length, guess_content_type(path)
-        )
+        fulcra = await fulcra_for(record["grant_id"])
+        session = await _create_upload_session(fulcra, path, length, guess_content_type(path))
         # `sent` is what storage has confirmed; `pending` holds every byte after
         # it. Storage may confirm only part of a chunk, and the rest is resent.
         url, sent, pending = session["url"], 0, bytearray()

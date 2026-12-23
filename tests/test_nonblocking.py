@@ -29,7 +29,7 @@ LEAF_SERVERS = [tools_mcp, openai_tools, app_mcp, mentions_mcp, settings_mcp]
 # test_async_tools_do_their_blocking_work_off_the_event_loop and
 # test_concurrent_async_tool_calls_overlap_on_the_event_loop.
 ASYNC_TOOLS = {
-    "upload_file_chunk",
+    "upload_file_chunk", "start_file_upload",
     "get_user_info", "get_workouts", "get_time_series", "get_location",
     "get_calendar_events", "get_records", "get_groups", "join_group",
     "list_shares", "create_share", "list_webhooks", "get_webhook_events",

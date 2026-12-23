@@ -199,18 +199,16 @@ async def request_grant_id() -> str | None:
     return await oauth_provider.grant_id_for_bearer(bearer)
 
 
-def fulcra_for_grant(grant_id: str) -> FulcraAPI | None:
+async def fulcra_for_grant(grant_id: str) -> AsyncFulcraAPI | None:
     """A client acting for a login, for requests that carry no MCP token but
     name the grant they were made for (file links). ``None`` once that login
-    has ended or can't be renewed.
-
-    Runs in a worker thread: it reads (and may refresh) the proxy's store."""
+    has ended or can't be renewed."""
     if oauth_provider is None:
         return None
-    found = anyio.from_thread.run(oauth_provider.upstream_access_token, grant_id)
+    found = await oauth_provider.upstream_access_token(grant_id)
     if found is None:
         return None
-    return _hosted_api(*found)
+    return _hosted_async_api(*found)
 
 
 # ------------------------------------------------------------------- stdio
