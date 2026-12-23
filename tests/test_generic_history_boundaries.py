@@ -4,13 +4,12 @@ Transport is synthetic: historical backend acceptance/completeness is not proven
 """
 import json
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs
 
+import httpx
 import promql_parser
 import pytest
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
+from conftest import real_sdk, use_sdk_through, serving
 from fulcra_mcp import tools
 
 TYPE = 'Event/00000000-0000-4000-8000-000000000010'
@@ -19,26 +18,24 @@ UTC = timezone.utc
 
 
 async def test_century_windows_real_sdk_and_lossless_rows(call, monkeypatch):
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': '00000000-0000-4000-8000-000000000001'})
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     windows = []
     row = dict(id='first', kind='ack', start_time='0001-01-01T00:00:00.123456Z',
                end_time='0001-01-01T00:00:00.123456Z', extra={'keep': [None, 4]})
     def transport(req):
-        url = urlparse(req.full_url); query = parse_qs(url.query)
+        url = req.url; query = parse_qs(url.query.decode())
         assert query['fulcra_userid'] == [PEER]
         if url.path == '/data/v1/catalog':
-            return BytesIO(json.dumps([dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]).encode())
+            return httpx.Response(200, content=json.dumps([dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]).encode())
         assert url.path == '/data/v1/records'
         parsed = promql_parser.parse(query['q'][0])
         selector = parsed.vector_selector
         end = selector.at.at - (selector.offset or timedelta())
         start = end - parsed.range
         windows.append((start, end))
-        return BytesIO((json.dumps(row) + '\n').encode())
-    monkeypatch.setattr('urllib.request.urlopen', transport)
+        return httpx.Response(200, content=(json.dumps(row) + '\n').encode())
     start = datetime(1, 1, 1, tzinfo=UTC)
     now = datetime(2026, 10, 20, 12, 0, 0, 123456, tzinfo=UTC)
     final = now.replace(microsecond=0) + timedelta(seconds=1)
@@ -66,12 +63,13 @@ async def test_century_windows_real_sdk_and_lossless_rows(call, monkeypatch):
 async def test_split_cap_boundary_identity_and_earliest_ties(call, fake_fulcra, monkeypatch, conflict, tie):
     # Test the generic projection at each step, including its truncation signal.
     monkeypatch.setattr(tools, 'MAX_RECORDS', 2)
-    fake_fulcra.resolve_data_type.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
+    fake_fulcra.catalog.resolve.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
     first = dict(id='a', kind='message', topic='handshake ' + 'a'*32,
                  start_time='2000-01-01T00:00:01Z')
     later = dict(id='b', kind='message', start_time='2000-01-01T00:00:01Z' if tie else '2000-01-01T00:00:02Z')
     boundary = {**first, **({'topic': 'conflicting'} if conflict else {})}
-    fake_fulcra.fulcra_v1_records.side_effect = ['\n'.join(json.dumps(r) for r in rows)
+    use_sdk_through(fake_fulcra)
+    fake_fulcra.records.query.side_effect = ['\n'.join(json.dumps(r) for r in rows)
         for rows in ([first, later, boundary], [first], [boundary, later])]
     async def read(start, end):
         text = await call('get_records', dict(data_type=TYPE, fulcra_userid=PEER,
@@ -92,8 +90,9 @@ async def test_split_cap_boundary_identity_and_earliest_ties(call, fake_fulcra, 
 
 async def test_one_second_cap_remains_explicitly_incomplete(call, fake_fulcra, monkeypatch):
     monkeypatch.setattr(tools, 'MAX_RECORDS', 2)
-    fake_fulcra.resolve_data_type.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
-    fake_fulcra.fulcra_v1_records.return_value = '\n'.join(json.dumps(dict(id=str(i), start_time='2000-01-01T00:00:00.5Z')) for i in range(3))
+    fake_fulcra.catalog.resolve.return_value = [dict(id=TYPE, api_version='v1', fulcra_userid=PEER, record_spec={'type': 'event'})]
+    use_sdk_through(fake_fulcra)
+    fake_fulcra.records.query.return_value = '\n'.join(json.dumps(dict(id=str(i), start_time='2000-01-01T00:00:00.5Z')) for i in range(3))
     text = await call('get_records', dict(data_type=TYPE, fulcra_userid=PEER,
         start_time='2000-01-01T00:00:00Z', end_time='2000-01-01T00:00:01Z'))
     assert 'showing the first 2 of 3' in text  # cannot split further at whole seconds

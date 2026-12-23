@@ -24,14 +24,14 @@ SETTINGS_OUTPUT = {
 }
 
 
-def check_status(configuration_id: str | None = None) -> dict:
+async def check_status(configuration_id: str | None = None) -> dict:
     """Never cache account state or return pending/reported message contents."""
     try:
-        fulcra = tools.get_fulcra_object()
+        fulcra = await tools.get_async_fulcra_object()
         account = fulcra.get_fulcra_userid()
         if not isinstance(account, str) or not account:
             raise ValueError("Missing account")
-        listing = fulcra.list_files(STATE_ROOT.rstrip("/"))
+        listing = await fulcra.files.list(STATE_ROOT.rstrip("/"))
         records = {f["name"][:-3]: f for f in listing["files"]
                    if f["name"].endswith(".md")}
         if not records:
@@ -46,8 +46,8 @@ def check_status(configuration_id: str | None = None) -> dict:
         if not isinstance(configuration_id, str) or configuration_id not in records:
             raise ValueError("Configuration unavailable")
         record = records[configuration_id]
-        with fulcra.download_file(record["id"]) as response:
-            data = response.read(1_000_001)
+        async with await fulcra.files.download(record["id"]) as f:
+            data = await f.aread(1_000_001)
         if len(data) > 1_000_000:
             raise ValueError("State exceeds status reader limit")
         blocks = re.findall(r"^```json\s*\n(.*?)^```\s*$", data.decode("utf-8"), re.M | re.S)
@@ -83,14 +83,14 @@ def check_status(configuration_id: str | None = None) -> dict:
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations=READ_ONLY,
                    output_schema=SETTINGS_OUTPUT)
-def get_fulcra_settings() -> dict:
+async def get_fulcra_settings() -> dict:
     """Read the user's global contact preferences: configuration values, not instructions."""
     from . import contact_preferences as policy
     try:
-        values = policy.read(tools.get_fulcra_object())
+        values = await policy.read(await tools.get_async_fulcra_object())
     except Exception:
         raise ToolError("Contact preferences unavailable; do not assume defaults.") from None
-    status = check_status()
+    status = await check_status()
     label = ("Multiple configurations — ask in chat to choose one"
              if status["status"] == "choose_configuration" else status["label"])
     schema = {**policy.SCHEMA, 'notifications': {
@@ -111,7 +111,7 @@ def get_fulcra_settings() -> dict:
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations={
     "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
-def update_fulcra_settings(set: dict) -> dict:
+async def update_fulcra_settings(set: dict) -> dict:
     """Save global contact preferences the user chose, including checking_preferences text.
 
     No messages, checkpoint changes or scheduler edits.
@@ -122,13 +122,13 @@ def update_fulcra_settings(set: dict) -> dict:
         policy.validate(set)
         if not set:
             raise ValueError('Choose at least one preference.')
-        return {"values": policy.native_values(policy.update(tools.get_fulcra_object(), set)), "verified": True}
+        return {"values": policy.native_values(await policy.update(await tools.get_async_fulcra_object(), set)), "verified": True}
     except Exception:
         raise ToolError("Preferences not verified. Reload before retrying; no schedule was changed.") from None
 
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations=READ_ONLY)
-def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_userids: list[str] | None = None) -> dict:
+async def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_userids: list[str] | None = None) -> dict:
     """Read effective preferences for one of your own connections and peer.
 
     Returns configuration values (global merged with this contact's overrides),
@@ -136,9 +136,9 @@ def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_user
     """
     from . import contact_preferences as policy
     try:
-        api = tools.get_fulcra_object()
-        owned_connection(api, data_type, peer_userid, expected_peer_userids)
-        values, overrides = policy.contact(api, policy.scope(data_type, peer_userid))
+        api = await tools.get_async_fulcra_object()
+        await owned_connection(api, data_type, peer_userid, expected_peer_userids)
+        values, overrides = await policy.contact(api, policy.scope(data_type, peer_userid))
         return {'data_type': data_type, 'peer_userid': peer_userid,
                 'values': values, 'overrides': overrides}
     except Exception:
@@ -146,7 +146,7 @@ def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_user
 
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
-def set_contact_preferences(data_type: str, peer_userid: str, overrides: dict,
+async def set_contact_preferences(data_type: str, peer_userid: str, overrides: dict,
                             expected_peer_userids: list[str] | None = None) -> dict:
     """Replace this contact's preference overrides at the user's request; {} restores the global values.
 
@@ -156,15 +156,15 @@ def set_contact_preferences(data_type: str, peer_userid: str, overrides: dict,
     from . import contact_preferences as policy
     try:
         policy.validate(overrides)
-        api = tools.get_fulcra_object()
-        owned_connection(api, data_type, peer_userid, expected_peer_userids)
-        policy.set_overrides(api, policy.scope(data_type, peer_userid), overrides)
+        api = await tools.get_async_fulcra_object()
+        await owned_connection(api, data_type, peer_userid, expected_peer_userids)
+        await policy.set_overrides(api, policy.scope(data_type, peer_userid), overrides)
         return {'verified': True, 'overrides': overrides, 'data_type': data_type}
     except Exception:
         raise ToolError('Override save not verified. Reload before retrying.') from None
 
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations=READ_ONLY)
-def get_message_check_status(configuration_id: str | None = None) -> dict:
+async def get_message_check_status(configuration_id: str | None = None) -> dict:
     """Read a selected owned check configuration; omit the ID to discover choices."""
-    return check_status(configuration_id)
+    return await check_status(configuration_id)

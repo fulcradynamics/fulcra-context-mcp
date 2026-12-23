@@ -1,6 +1,7 @@
 """Native opening suggestions and authorization of exact peer references."""
 
 import json
+import operator
 from pathlib import Path
 from urllib.parse import quote
 
@@ -27,19 +28,19 @@ def entry(id, owner=None):
 
 def backend(fake, catalog, outgoing=(), incoming=()):
     catalog = [dict(e, description='connect-agents-with-anyone channel\n' + (e.get('description') or '')) for e in catalog]
-    fake.v1_catalog.return_value = catalog
+    fake.catalog.list.return_value = catalog
     # Like the API, an exact lookup returns only that type.
-    fake.v1_catalog.side_effect = lambda data_type=None, fulcra_userid=None, **_: [
-        e for e in fake.v1_catalog.return_value if data_type in (None, e['id'])
+    fake.catalog.list.side_effect = lambda data_type=None, fulcra_userid=None, **_: [
+        e for e in fake.catalog.list.return_value if data_type in (None, e['id'])
         and (fulcra_userid is None or e.get('fulcra_userid', fulcra_userid) == fulcra_userid)]
-    fake.v1_catalog_schema.return_value = {'type':'object', **CHANNEL_FIELDS}
-    fake.get_datashares.return_value = [dict(s, datashare_name='connect-agents-with-anyone: test') for s in outgoing]
+    fake.catalog.schema.return_value = {'type':'object', **CHANNEL_FIELDS}
+    fake.shares.list_outgoing.return_value = [dict(s, datashare_name='connect-agents-with-anyone: test') for s in outgoing]
     incoming = list(incoming)
     for e in catalog:
         if e.get('fulcra_userid'):
             incoming.append(dict(sharing_fulcra_userid=e['fulcra_userid'], grant_type='user',
                                  datashare_name='connect-agents-with-anyone: test', fulcra_data_types=[e['id']]))
-    fake.get_shared_datasets.return_value = incoming
+    fake.shares.list_incoming.return_value = incoming
 
 
 async def test_multiparty_native_descriptor_opens_exact_own_audience(fake_fulcra, app_capabilities):
@@ -55,7 +56,7 @@ async def test_multiparty_native_descriptor_opens_exact_own_audience(fake_fulcra
         assert descriptor['open_tool']['arguments'] == {'thread_id': descriptor['thread_id']}
         opened = await client.call_tool('open_agent_contacts', descriptor['open_tool']['arguments'])
         assert opened.structured_content['thread_id'] == descriptor['thread_id']
-        fake_fulcra.get_datashares.return_value = []
+        fake_fulcra.shares.list_outgoing.return_value = []
         with pytest.raises(McpError):
             await client.read_resource(items[1]['uri'])
 
@@ -84,7 +85,7 @@ async def test_search_includes_list_and_exact_peer_actions(query, expected, fake
         for item in items:
             assert ResourceLink.model_validate(item).mime_type == "application/json"
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "v1_catalog", "v1_catalog_schema", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
 
 
 @pytest.mark.parametrize("description,title", [
@@ -104,7 +105,7 @@ async def test_contact_identifier_labels_and_search(description, title, fake_ful
         assert descriptor["open_tool"]["arguments"] == {"peer_fulcra_userid": "peer"}
         assert await search(client, "tReEcLe") == (items if description and "Treecle" in description else items[:1])
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "v1_catalog", "v1_catalog_schema", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
 
 
 @pytest.mark.parametrize("sources,expected", [
@@ -154,7 +155,7 @@ async def test_mention_actions_resolve_to_existing_ui_tools(fake_fulcra, app_cap
             assert "model" in tool.meta["ui"]["visibility"]
             assert (await client.read_resource(tool.meta["ui"]["resourceUri"]))[0].mime_type == "text/html;profile=mcp-app"
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "v1_catalog", "v1_catalog_schema", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
 
 
 async def test_search_is_bounded_but_exact_peer_remains_searchable(fake_fulcra):
@@ -183,7 +184,7 @@ CASES = json.loads((Path(__file__).parent / "fixtures/connection-discovery.json"
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c["name"])
-def test_discovery_parity(case, fake_fulcra):
+async def test_discovery_parity(case, fake_fulcra):
     narrow = {"data_types": ["Event/a"], "with_user_ids": ["peer"], "share_all_data": False}
     outgoing = case.get("outgoing", [narrow])
     if "extra" in case:
@@ -199,7 +200,7 @@ def test_discovery_parity(case, fake_fulcra):
                for e in case.get("catalog", [{"id": "Event/a", "name": "Mesh Outbox"}])]
     fake_fulcra.get_fulcra_userid.return_value = "me"
     backend(fake_fulcra, catalog, [raw(s) for s in outgoing], [raw(s) for s in case.get("incoming", [])])
-    assert list(mentions._discover_threads()) == case["expected"]
+    assert list(await mentions._discover_threads()) == case["expected"]
 
 
 DIRECT_PEER = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
@@ -221,8 +222,8 @@ async def test_resource_resolution_preserves_exact_peer_identity(fake_fulcra):
                 "open_tool": {"name": "open_agent_contacts", "arguments": {"peer_fulcra_userid": peer}}}
             assert str(resource.uri) == uri
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "v1_catalog", "v1_catalog_schema", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
-    assert fake_fulcra.v1_catalog.call_count == 6  # Each discovery: broad listing plus one exact channel lookup.
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
+    assert fake_fulcra.catalog.list.call_count == 6  # Each discovery: broad listing plus one exact channel lookup.
 
 
 async def test_resource_resolution_round_trips_encoded_multiparty_thread(fake_fulcra):
@@ -251,7 +252,7 @@ async def test_path_shaped_peer_is_not_found(peer, fake_fulcra):
     async with Client(mcp) as client:
         with pytest.raises(McpError, match="Resource not found"):
             await client.read_resource("contacts://threads/id-" + quote(peer, safe=""))
-    fake_fulcra.v1_catalog.assert_not_called()
+    fake_fulcra.catalog.list.assert_not_called()
 
 
 @pytest.mark.parametrize("failure", ["missing-own", "numeric-own", "catalog-owner", "catalog-offline", "shares-offline", "incoming-offline"])
@@ -262,11 +263,11 @@ async def test_descriptor_discovery_failure_is_not_empty_success(failure, fake_f
     elif failure == "numeric-own":
         fake_fulcra.get_fulcra_userid.return_value = 42
     elif failure == "catalog-owner":
-        fake_fulcra.v1_catalog.return_value = [entry("a", 42)]
+        fake_fulcra.catalog.list.return_value = [entry("a", 42)]
     else:
-        method = {"catalog-offline": "v1_catalog", "shares-offline": "get_datashares",
-                  "incoming-offline": "get_shared_datasets"}[failure]
-        getattr(fake_fulcra, method).side_effect = RuntimeError("private upstream detail")
+        method = {"catalog-offline": "catalog.list", "shares-offline": "shares.list_outgoing",
+                  "incoming-offline": "shares.list_incoming"}[failure]
+        operator.attrgetter(method)(fake_fulcra).side_effect = RuntimeError("private upstream detail")
     async with Client(mcp) as client:
         with pytest.raises(ToolError, match="Agent Contact thread discovery failed"):
             await search(client)
@@ -285,7 +286,7 @@ async def test_resource_rechecks_access_and_fails_closed(change, fake_fulcra):
         if change == "revoked":
             backend(fake_fulcra, [])
         elif change == "broad-grant":
-            fake_fulcra.get_datashares.return_value = [{"share_all_data": True}]
+            fake_fulcra.shares.list_outgoing.return_value = [{"share_all_data": True}]
         else:
             fake_fulcra.get_fulcra_userid.return_value = "another-account"
             backend(fake_fulcra, [entry("a", "other-peer")])
@@ -325,14 +326,14 @@ async def test_inaccessible_uri_never_selects_another_peer(uri, fake_fulcra):
             await client.read_resource(uri)
 
 
-@pytest.mark.parametrize("method", ["v1_catalog", "get_datashares", "get_shared_datasets"])
+@pytest.mark.parametrize("method", ["catalog.list", "shares.list_outgoing", "shares.list_incoming"])
 async def test_backend_denial_after_success_never_reuses_discovery(method, fake_fulcra):
     from conftest import http_error
     backend(fake_fulcra, [entry("a", "peer")])
     async with Client(mcp) as client:
         uri = "contacts://threads/id-peer"
         await client.read_resource(uri)
-        getattr(fake_fulcra, method).side_effect = http_error(403)
+        operator.attrgetter(method)(fake_fulcra).side_effect = http_error(403)
         with pytest.raises(ToolError, match="Agent Contact thread discovery failed"):
             await search(client)
         with pytest.raises(McpError, match="Agent Contact thread discovery failed"):

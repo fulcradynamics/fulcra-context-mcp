@@ -11,8 +11,11 @@ from test_connection_send import OWN, PEER, OUT
 @pytest.fixture
 def store(backend, monkeypatch):
     document = dict(version=1, global_preferences={}, overrides={})
-    monkeypatch.setattr(policy, 'load', lambda api: document)
-    def save(api, change):
+    async def load(api):
+        return document
+
+    monkeypatch.setattr(policy, 'load', load)
+    async def save(api, change):
         change(document)
         return document
     monkeypatch.setattr(policy, '_save', save)

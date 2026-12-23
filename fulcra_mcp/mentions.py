@@ -1,5 +1,6 @@
 """Native composer mentions, independent of the packaged UI presentation."""
 
+import asyncio
 import json
 import re
 from importlib.resources import files
@@ -43,24 +44,33 @@ def _direct_recipient(share):
     return None
 
 
-def _discover_threads() -> dict[str, str]:
+CATALOG_PREFIX = "Available data types, grouped by compatible tool: "
+
+
+async def _discover_threads() -> dict[str, str]:
     # These helpers use the existing request-scoped credentials in both transports.
     # Never retain account discovery or turn an upstream failure into empty success.
     try:
-        catalog = json.loads(get_data_catalog().removeprefix(
-            "Available data types, grouped by compatible tool: "))
-        shares = json.loads(list_shares(direction="both").removeprefix("Shares: "))
-        for entries in catalog.values():
-            for entry in entries:
-                if not entry.get('fields') and entry.get('id', '').startswith('Event/'):
-                    exact = json.loads(get_data_catalog(data_type=entry['id'],
-                        fulcra_userid=entry.get('fulcra_userid') or shares['own_fulcra_userid']).removeprefix(
-                            'Available data types, grouped by compatible tool: '))
-                    matches = [e for group in exact.values() for e in group if e.get('id') == entry['id']
-                               and e.get('fulcra_userid', shares['own_fulcra_userid']) == entry.get('fulcra_userid', shares['own_fulcra_userid'])]
-                    schema = matches[0] if len(matches) == 1 else {}
-                    entry['fields'] = schema.get('fields', {})
-                    entry['required_fields'] = schema.get('required_fields', [])
+        catalog_text, shares_text = await asyncio.gather(
+            get_data_catalog(), list_shares(direction="both"))
+        catalog = json.loads(catalog_text.removeprefix(CATALOG_PREFIX))
+        shares = json.loads(shares_text.removeprefix("Shares: "))
+        own = shares['own_fulcra_userid']
+
+        async def add_schema(entry):
+            exact = json.loads((await get_data_catalog(
+                data_type=entry['id'], fulcra_userid=entry.get('fulcra_userid') or own,
+            )).removeprefix(CATALOG_PREFIX))
+            matches = [e for group in exact.values() for e in group if e.get('id') == entry['id']
+                       and e.get('fulcra_userid', own) == entry.get('fulcra_userid', own)]
+            schema = matches[0] if len(matches) == 1 else {}
+            entry['fields'] = schema.get('fields', {})
+            entry['required_fields'] = schema.get('required_fields', [])
+
+        await asyncio.gather(*(
+            add_schema(entry) for entries in catalog.values() for entry in entries
+            if not entry.get('fields') and entry.get('id', '').startswith('Event/')
+        ))
         return _thread_labels(catalog, shares)
     except ToolError:
         raise  # Preserve the existing reconnect/sign-in guidance.
@@ -136,9 +146,9 @@ def _thread_labels(catalog: dict, shares: dict) -> dict[str, str]:
     meta={"ui": {"visibility": ["app"]}},
     annotations={"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False},
 )
-def search_agent_contacts(query: str) -> ToolResult:
+async def search_agent_contacts(query: str) -> ToolResult:
     """Find Agent Contact opening actions for the composer without reading messages."""
-    threads = _discover_threads()
+    threads = await _discover_threads()
     items = [{"type": "resource_link", "uri": "contacts://threads",
               "name": "Agents I Know", "title": "Agents I Know", "mimeType": "application/json",
               "description": "Open the clickable connection list in chat with open_agent_contacts({})."}]
@@ -160,10 +170,10 @@ def contact_list_descriptor() -> dict:
 
 
 @mentions_mcp.resource("contacts://threads/id-{peer}", mime_type="application/json")
-def contact_thread_descriptor(peer: str) -> ResourceResult:
+async def contact_thread_descriptor(peer: str) -> ResourceResult:
     """Revalidate a referenced exact peer; return identity only, never message history."""
     # FastMCP decodes the template parameter once. Do not unquote it again.
-    threads = _discover_threads()
+    threads = await _discover_threads()
     if peer not in threads:
         raise ResourceError("Agent Contact thread is not available to this account.")
     return ResourceResult([ResourceContent(

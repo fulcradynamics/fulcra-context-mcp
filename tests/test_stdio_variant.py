@@ -39,11 +39,16 @@ def test_fulcra_default_and_invalid_variant(monkeypatch):
 async def test_variant_over_stdio(variant, tmp_path):
     # Only the backend is synthetic; exercise the real entrypoint and JSON wire.
     script = """
-from unittest.mock import Mock
-from fulcra_mcp import credentials, main
+from unittest.mock import AsyncMock, Mock
+from fulcra_mcp import credentials, main, tools
 api = Mock()
-api.get_user_info.return_value = {'test_account': 'stdio'}
+api.user.info.return_value = {'test_account': 'stdio'}
 credentials._stdio_fulcra = lambda: api
+async_api = Mock()
+async_api.user.info = AsyncMock(return_value={'test_account': 'stdio'})
+async def get_async_fulcra_object():
+    return async_api
+tools.get_async_fulcra_object = get_async_fulcra_object
 main.main()
 """
     params = StdioServerParameters(

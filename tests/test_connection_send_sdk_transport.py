@@ -1,31 +1,27 @@
 """Real SDK schema/JSONL/query transport with a synthetic authenticated server."""
 import json
-from datetime import datetime, timedelta
-from io import BytesIO
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs
 
+import httpx
 import pytest
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
 
 from fulcra_mcp import tools
-from conftest import FAKE_USER_ID
+from conftest import SYNTHETIC_TOKEN, FAKE_USER_ID, real_sdk, serving
 from test_direct_connection_send import ARGS, ENV, GRANT, OUTBOX, PEER
 
 
 @pytest.mark.parametrize('preexisting', [False, True])
-def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, preexisting):
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
+async def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, preexisting):
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': FAKE_USER_ID})
     observed = dict(id=ENV['id'], body='different', artifacts=None, recipients=[])
     rows = [dict(ENV, id=GRANT)] + ([observed] if preexisting else [])
     calls = []
     def transport(req):
-        url = urlparse(req.full_url)
-        query = parse_qs(url.query)
-        method = req.get_method()
-        assert req.get_header('Authorization') == 'Bearer synthetic'
+        url = req.url
+        query = parse_qs(url.query.decode())
+        method = req.method
+        assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
         calls.append((method, url.path))
         if url.path == '/data/v1/catalog':
             assert query == {'data_type': [OUTBOX], 'fulcra_userid': [FAKE_USER_ID]}
@@ -37,8 +33,8 @@ def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, pr
             result = {'type': 'object', **CHANNEL_FIELDS, 'properties': {'id': {'type':'string'}, **CHANNEL_FIELDS['properties']}}
         elif url.path == '/ingest/v1/record/' + OUTBOX:
             assert method == 'POST' and query == {'api_version': ['v1'], 'delivery': ['immediate']}
-            assert req.get_header('Content-type') == 'application/x-jsonl'
-            batch = [json.loads(line) for line in req.data.decode().splitlines()]
+            assert req.headers['Content-Type'] == 'application/x-jsonl'
+            batch = [json.loads(line) for line in req.content.decode().splitlines()]
             assert batch == [ENV]
             rows.append(observed)
             result = {'upload_id': 'synthetic'}
@@ -47,11 +43,10 @@ def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, pr
             assert method == 'GET'
             assert OUTBOX in query['q'][0]
             assert query.get('fulcra_userid', [FAKE_USER_ID]) == [FAKE_USER_ID]
-            return BytesIO(('\n'.join(json.dumps(r) for r in rows)).encode())
-        return BytesIO(json.dumps(result).encode())
-    monkeypatch.setattr('urllib.request.urlopen', transport)
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
-    result = tools.send_agent_contact_message(**ARGS)
+            return httpx.Response(200, content=('\n'.join(json.dumps(r) for r in rows)).encode())
+        return httpx.Response(200, json=result)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
+    result = await tools.send_agent_contact_message(**ARGS)
     assert result['status'] == 'posted', result
     assert result['peer_acknowledged'] is False
     assert result['record'] == observed

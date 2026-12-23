@@ -26,6 +26,10 @@ exclude-newer-package = { fulcra = false, fulcra-api = false, fulcra-data-types 
 # the published package, run over stdio, goes without it.
 default-groups = ["dev", "http"]
 
+[tool.uv.sources]
+# PR #158 (refactor-9-deprecations) head, still used through the sync client.
+fulcra-api = { git = "https://github.com/fulcradynamics/fulcra-api-python", rev = "83984acb9e08ac0be0820a7f55ad939fba3a3365" }
+
 [dependency-groups]
 # Only the hosted HTTP server (fulcra_mcp.http_server, and its OAuth storage,
 # state bucket and telemetry) needs these; the Dockerfile installs them.

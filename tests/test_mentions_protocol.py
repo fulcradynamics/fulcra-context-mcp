@@ -1,10 +1,10 @@
 """Serialized HTTP MCP smoke with real request auth and only synthetic backend data."""
 
 import json
-from unittest.mock import create_autospec, Mock
+from unittest.mock import Mock
 
 import pytest
-from fulcra_api.core import FulcraAPI
+from conftest import sdk_fake
 from fulcra_api.connections import CHANNEL_FIELDS
 
 from fulcra_mcp import credentials, tools
@@ -17,23 +17,23 @@ from test_mentions import LIST_ITEM
                                                 ("2025-11-25", "2025-11-25"),
                                                 ("2026-07-28", "2025-11-25")])
 async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requested, negotiated):
-    fake = create_autospec(FulcraAPI, instance=True)
+    fake = sdk_fake()
     fake.get_fulcra_userid.return_value = "synthetic-own"
-    fake.v1_catalog.return_value = [{
+    fake.catalog.list.return_value = [{
         "id": "Event/synthetic", "name": "Connection", "api_version": "v1",
         "description": "connect-agents-with-anyone channel",
         "fulcra_userid": "peer/%2F", "categories": ["shared_type"],
     }]
-    fake.get_datashares.return_value = []
-    fake.v1_catalog_schema.return_value = {'type':'object', **CHANNEL_FIELDS}
-    fake.get_shared_datasets.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
+    fake.shares.list_outgoing.return_value = []
+    fake.catalog.schema.return_value = {'type':'object', **CHANNEL_FIELDS}
+    fake.shares.list_incoming.return_value = [dict(sharing_fulcra_userid='peer/%2F', grant_type='user', datashare_name='connect-agents-with-anyone: test', fulcra_data_types=['Event/synthetic'])]
     authorize("mcp_other", upstream="synthetic-other-token")
-    other = create_autospec(FulcraAPI, instance=True)
+    other = sdk_fake()
     other.get_fulcra_userid.return_value = "synthetic-other"
-    other.v1_catalog.return_value = []
-    other.get_datashares.return_value = []
-    other.get_shared_datasets.return_value = []
-    # Keep the actual get_fulcra_object and HTTP OAuth middleware. No real
+    other.catalog.list.return_value = []
+    other.shares.list_outgoing.return_value = []
+    other.shares.list_incoming.return_value = []
+    # Keep the actual get_async_fulcra_object and HTTP OAuth middleware. No real
     # credentials are loaded and no API object capable of networking is created.
     monkeypatch.setattr(settings, "fulcra_environment", "test")
     # The hosted client for a request's Auth0 token: mcp_test's is fake's.
@@ -41,8 +41,8 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
         return fake if access_token == "upstream-mcp_test" else other
 
     factory = Mock(side_effect=client_for)
-    monkeypatch.setattr(credentials, "_hosted_api", factory)
-    assert tools.get_fulcra_object is credentials.get_fulcra_object
+    monkeypatch.setattr(credentials, "_hosted_async_api", factory)
+    assert tools.get_async_fulcra_object is credentials.get_async_fulcra_object
 
     async with mcp_client(tmp_path) as http:
         async def rpc(method, params=None):
@@ -94,7 +94,7 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
         assert "error" in await rpc("resources/read", read)
         http.headers["Authorization"] = "Bearer mcp_test"
         assert (await rpc("tools/call", call))["result"]["structuredContent"]["items"] == [item, peer_item]
-        fake.v1_catalog.return_value = []
+        fake.catalog.list.return_value = []
         assert "error" in await rpc("resources/read", read)
         for authorization in ["", "Bearer invalid-token"]:
             for method, params in [("tools/call", call), ("resources/read", read), ("resources/read", direct_read)]:
@@ -103,6 +103,6 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
                 assert response.status_code == 401
 
     assert {c[0] for c in fake.mock_calls} == {
-        "v1_catalog", "v1_catalog_schema", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
     assert {c[0] for c in other.mock_calls} == {
-        "v1_catalog", "get_fulcra_userid", "get_datashares", "get_shared_datasets"}
+        "catalog.list", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}

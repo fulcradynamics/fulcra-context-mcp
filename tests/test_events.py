@@ -382,16 +382,14 @@ async def test_hosted_event_methods_require_auth(method, path):
 async def test_backend_rejection_of_subscription_is_reported(fake_fulcra, verified):
     import base64
     import io
-    from urllib.error import HTTPError
+    from fulcra_api.exceptions import FulcraAPIError
 
     from mcp.shared.exceptions import MCPError
 
     fake_fulcra.fulcra_api.side_effect = [
         json.dumps(CATALOG).encode(),
         json.dumps({"id": "11111111-1111-4111-8111-111111111111"}).encode(),
-        HTTPError(
-            "https://example.com", 422, "Unsupported option", {}, io.BytesIO(b"{}")
-        ),
+        FulcraAPIError(422, "Unsupported option", body=b"{}", url="https://example.com"),
     ]
     async with Client(create_server()) as client:
         with pytest.raises(MCPError) as error:

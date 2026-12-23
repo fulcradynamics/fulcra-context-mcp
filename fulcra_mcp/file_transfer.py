@@ -19,17 +19,19 @@ a server vary its tool list by client), so their descriptions say what to use
 instead.
 """
 
+import asyncio
 import base64
 import binascii
 import functools
 import hashlib
+import http.cookiejar
+import inspect
 import json
 import mimetypes
 import secrets
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+import weakref
 from pathlib import Path, PurePosixPath
 
 try:
@@ -39,14 +41,16 @@ except ImportError:  # Windows, where only the local stdio server runs
 
 import anyio
 import anyio.to_thread
+import httpx
 import structlog
 from fastmcp.apps.config import AppConfig, ResourceCSP
 from fastmcp.exceptions import ResourceError, ToolError
 from fastmcp.resources import ResourceContent
 from fastmcp.utilities.mime import UI_MIME_TYPE
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
 
 from . import tools, ui_versions
-from .credentials import current_grant_id
+from .credentials import request_grant_id
 from .file_manager_ui import FILE_MANAGER_BUNDLES, FILE_MANAGER_HTML, FILE_MANAGER_VERSION
 from .settings import settings
 from .tools import _file_path, _friendly_http_errors, _slim_file, tools_mcp
@@ -298,25 +302,30 @@ def _read_bucket_record(name: str) -> dict | None:
 # ------------------------------------------------------------------ resources
 
 
-def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
-    fulcra = tools.get_fulcra_object()
+async def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
+    fulcra = await tools.get_async_fulcra_object()
     # FastMCP has already percent-decoded the template's path.
     path = _file_path(path)
     try:
-        record = fulcra.resolve_filepath(path, fulcra_userid=fulcra_userid)[0]
+        record = (await fulcra.files.resolve(path, fulcra_userid=fulcra_userid))[0]
     except Exception:
         if fulcra_userid:
             raise ResourceError(
                 f"User {fulcra_userid} doesn't share a file at {path!r} with this user."
             )
         raise ResourceError(f"No file at {path!r}. list_files shows what's there.")
+    too_large = (
+        f"too large to read in one message (the most is {MAX_RESOURCE_BYTES}). "
+        "read_file with as_link=true gives a link to it."
+    )
     size = record.get("size") or 0
     if size > MAX_RESOURCE_BYTES:
-        raise ResourceError(
-            f"{path} is {size} bytes, too large to read in one message (the most "
-            f"is {MAX_RESOURCE_BYTES}). read_file with as_link=true gives a link to it."
-        )
-    data = fulcra.download_file(record["id"], fulcra_userid=fulcra_userid).read()
+        raise ResourceError(f"{path} is {size} bytes, {too_large}")
+    # The record's size can be missing or stale: read no more than the limit.
+    async with await fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as f:
+        data = await f.aread(MAX_RESOURCE_BYTES + 1)
+    if len(data) > MAX_RESOURCE_BYTES:
+        raise ResourceError(f"{path} is {too_large}")
     mime_type = guess_content_type(record.get("name") or path)
     if _is_text_type(mime_type):
         try:
@@ -340,8 +349,8 @@ def _is_text_type(mime_type: str) -> bool:
     name="Fulcra file",
     description="A file in the user's Fulcra account, by its path.",
 )
-def file_resource(path: str) -> list[ResourceContent]:
-    return _read_file(path, None)
+async def file_resource(path: str) -> list[ResourceContent]:
+    return await _read_file(path, None)
 
 
 @tools_mcp.resource(
@@ -349,8 +358,8 @@ def file_resource(path: str) -> list[ResourceContent]:
     name="Shared Fulcra file",
     description="A file another Fulcra user shares with this user.",
 )
-def shared_file_resource(fulcra_userid: str, path: str) -> list[ResourceContent]:
-    return _read_file(path, fulcra_userid)
+async def shared_file_resource(fulcra_userid: str, path: str) -> list[ResourceContent]:
+    return await _read_file(path, fulcra_userid)
 
 
 FILE_MANAGER_PANEL = dict(
@@ -397,6 +406,16 @@ def _raising_http_errors(func):
     results: the friendly message is raised as a tool error, not returned."""
     friendly = _friendly_http_errors(func)
 
+    if inspect.iscoroutinefunction(func):
+        @functools.wraps(func)
+        async def async_wrapper(*args, **kwargs):
+            result = await friendly(*args, **kwargs)
+            if isinstance(result, str):
+                raise ToolError(result)
+            return result
+
+        return async_wrapper
+
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         result = friendly(*args, **kwargs)
@@ -413,7 +432,7 @@ def _raising_http_errors(func):
     app=AppConfig(resource_uri=FILE_MANAGER_URI),
 )
 @_friendly_http_errors
-def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
+async def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
     """Show the user a file manager for their Fulcra files, where they can
     upload files from their computer (any type or size, such as spreadsheets)
     and download files. Use it when the user wants to upload or download files.
@@ -423,9 +442,9 @@ def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -> str:
         fulcra_userid: Optional file owner. Shared files open read-only;
             access still requires a separate file share.
     """
-    fulcra = tools.get_fulcra_object()
+    fulcra = await tools.get_async_fulcra_object()
     path = _file_path(path)
-    result = tools._list_file_entries(fulcra, path, fulcra_userid)
+    result = await tools._list_file_entries(fulcra, path, fulcra_userid)
     if isinstance(result, str):
         return result
     if fulcra_userid:
@@ -461,11 +480,7 @@ def files_prompt(path: str = "/") -> str:
     )
 
 
-def _require_grant() -> str:
-    grant_id = current_grant_id()
-    if grant_id is None:
-        raise ToolError("This session isn't connected to a Fulcra account.")
-    return grant_id
+NO_ACCOUNT = "This session isn't connected to a Fulcra account."
 
 
 @tools_mcp.tool(
@@ -476,7 +491,7 @@ def _require_grant() -> str:
     description="Starts an upload from the file manager panel.",
 )
 @_raising_http_errors
-def start_file_upload(
+async def start_file_upload(
     path: str, size: int, content_type: str | None = None
 ) -> dict:
     """Start uploading a file of any type or size, in chunks, for the file
@@ -492,7 +507,9 @@ def start_file_upload(
         size: File size in bytes.
         content_type: MIME type; guessed if omitted.
     """
-    grant_id = _require_grant()
+    grant_id = await request_grant_id()
+    if grant_id is None:
+        raise ToolError(NO_ACCOUNT)
     path = _file_path(path)
     name = PurePosixPath(path).name
     if not name:
@@ -501,9 +518,12 @@ def start_file_upload(
         raise ToolError(f"size must be between 0 and {MAX_UPLOAD_BYTES} bytes.")
     content_type = content_type or guess_content_type(name)
 
-    response = _create_upload_session(tools.get_fulcra_object(), path, size, content_type)
+    response = await _create_upload_session(
+        await tools.get_async_fulcra_object(), path, size, content_type
+    )
     upload_id = secrets.token_urlsafe(16)
-    _save_record(
+    await anyio.to_thread.run_sync(
+        _save_record,
         "uploads",
         upload_id,
         {
@@ -532,11 +552,11 @@ def _new_file_summary(file: dict) -> dict:
     return {k: v for k, v in _slim_file(file or {}).items() if k != "state"}
 
 
-def _create_upload_session(fulcra, path: str, size: int, content_type: str) -> dict:
+async def _create_upload_session(fulcra, path: str, size: int, content_type: str) -> dict:
     """Start a resumable upload of ``size`` bytes to ``path``. Returns Fulcra's
     response: the upload ``url`` and the new ``file`` record."""
     return json.loads(
-        fulcra.fulcra_api(
+        await fulcra.fulcra_api(
             "/input/v1/file_upload",
             method="POST",
             data={
@@ -549,33 +569,69 @@ def _create_upload_session(fulcra, path: str, size: int, content_type: str) -> d
     )
 
 
-def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
+# ------------------------------------------------------------ storage uploads
+#
+# A file's bytes go to the resumable-upload URL Fulcra hands out for it, one
+# range at a time. fulcra-api can only send a whole file in one request, so
+# this is done here, with httpx. The URL is presigned: no Fulcra credentials.
+
+STORAGE_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests replace the network
+
+# One client per event loop: a connection pool belongs to the loop it was
+# opened on (the hosted server has one loop; some tests run several).
+_storage_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _storage_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _storage_clients.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            transport=STORAGE_TRANSPORT,
+            timeout=httpx.Timeout(settings.http_timeout_seconds),
+            # Shared by every user's uploads: never keep a cookie.
+            cookies=http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(allowed_domains=[])),
+            headers={"User-Agent": user_agent()},
+        )
+        _storage_clients[loop] = client
+    return client
+
+
+async def close_storage_client() -> None:
+    """Close this event loop's storage client, if it has one (at shutdown)."""
+    client = _storage_clients.pop(asyncio.get_running_loop(), None)
+    if client is not None:
+        await client.aclose()
+
+
+async def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
     """Send one chunk of a resumable upload. Returns how many bytes storage has
-    now committed; ``total`` once the upload is complete."""
+    now committed; ``total`` once the upload is complete.
+
+    Raises ``FulcraAPIError`` for a refusal and ``FulcraRequestError`` when
+    storage can't be reached, as fulcra-api does, so callers handle both alike.
+    Neither carries the URL in its message: the URL is the upload's credential."""
     if data:
         content_range = f"bytes {start}-{start + len(data) - 1}/{total}"
     else:
         content_range = f"bytes */{total}"
-    request = urllib.request.Request(
-        url,
-        data=data,
-        method="PUT",
-        headers={
-            "Content-Length": str(len(data)),
-            "Content-Range": content_range,
-            "User-Agent": user_agent(),
-        },
-    )
     try:
-        with urllib.request.urlopen(request):
-            return total
-    except urllib.error.HTTPError as e:
-        if e.code != 308:
-            raise
+        response = await _storage_client().put(url, content=data, headers={"Content-Range": content_range})
+    except httpx.TimeoutException as e:
+        raise FulcraTimeoutError("Storage did not respond in time.", method="PUT") from e
+    except httpx.RequestError as e:
+        raise FulcraRequestError(f"Storage could not be reached ({type(e).__name__}).", method="PUT") from e
+    if response.status_code == 308:
         # 308 Resume Incomplete: Range says what storage has so far.
-        committed = e.headers.get("Range")
-        e.close()
+        committed = response.headers.get("Range")
         return int(committed.rsplit("-", 1)[1]) + 1 if committed else 0
+    if not response.is_success:
+        raise FulcraAPIError(
+            response.status_code, response.reason_phrase, body=response.content[:2000], method="PUT"
+        )
+    return total
 
 
 @tools_mcp.tool(
@@ -586,7 +642,7 @@ def _put_chunk(url: str, data: bytes, start: int, total: int) -> int:
     description="Sends one chunk of an upload from the file manager panel.",
 )
 @_raising_http_errors
-def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
+async def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
     """Send the next chunk of an upload begun with start_file_upload, for the
     file manager panel.
 
@@ -600,8 +656,10 @@ def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
         offset: Chunk start, in bytes.
         data: The chunk, base64.
     """
-    grant_id = _require_grant()
-    record = _load_record("uploads", upload_id)
+    grant_id = await request_grant_id()
+    if grant_id is None:
+        raise ToolError(NO_ACCOUNT)
+    record = await anyio.to_thread.run_sync(_load_record, "uploads", upload_id)
     if record is None or record["grant_id"] != grant_id:
         raise ToolError(
             f"No upload {upload_id!r} in progress; it may have expired. Start "
@@ -633,7 +691,7 @@ def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
     if not chunk and size:
         raise ToolError("The chunk is empty.")
 
-    committed = _put_chunk(record["url"], chunk, offset, size)
+    committed = await _put_chunk(record["url"], chunk, offset, size)
     if committed >= size:
         result = {
             "upload_id": upload_id,
@@ -647,11 +705,11 @@ def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
         # Kept until the record expires, so a resent last chunk gets this
         # answer again instead of an unknown upload.
         record.update(received=size, done=True, result=result)
-        _save_record("uploads", upload_id, record)
+        await anyio.to_thread.run_sync(_save_record, "uploads", upload_id, record)
         logger.info("file_upload_finished", path=record["path"], size=size)
         return result
     record["received"] = committed
-    _save_record("uploads", upload_id, record)
+    await anyio.to_thread.run_sync(_save_record, "uploads", upload_id, record)
     return {"upload_id": upload_id, "received": committed, "size": size, "done": False}
 
 
@@ -668,7 +726,7 @@ def _unique_local_path(folder: Path, name: str) -> Path:
     return candidate
 
 
-def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None) -> dict:
+async def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None) -> dict:
     """A way for the user to download a file: a link that works for 10 minutes,
     or, from a server running on the user's computer, the file saved there.
     Used by read_file(as_link=True) and the file manager."""
@@ -679,10 +737,12 @@ def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None
         folder = Path.home() / "Downloads"
         folder.mkdir(parents=True, exist_ok=True)
         target = _unique_local_path(folder, name)
-        response = fulcra.download_file(record["id"], fulcra_userid=fulcra_userid)
-        with target.open("wb") as out:
-            while chunk := response.read(1024 * 1024):
-                out.write(chunk)
+        async with (
+            await fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as f,
+            await anyio.open_file(target, "wb") as out,
+        ):
+            async for chunk in f.aiter_bytes():
+                await out.write(chunk)
         return {
             "saved_to": str(target),
             "name": name,
@@ -690,13 +750,17 @@ def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None
             "note": "This server runs on the user's computer, so the file was saved there.",
         }
 
+    grant_id = await request_grant_id()
+    if grant_id is None:
+        raise ToolError(NO_ACCOUNT)
     token = secrets.token_urlsafe(32)
     expires_at = time.time() + DOWNLOAD_LINK_TTL_SECONDS
-    _save_record(
+    await anyio.to_thread.run_sync(
+        _save_record,
         "download_links",
         token,
         {
-            "grant_id": _require_grant(),
+            "grant_id": grant_id,
             "file_id": record["id"],
             "fulcra_userid": fulcra_userid,
             "name": name,
@@ -761,7 +825,7 @@ async def _send_link_chunk(url: str, pending: bytearray, count: int, sent: int, 
     """Send the first ``count`` bytes of ``pending``, which starts at byte
     ``sent``. Drops from ``pending`` only what storage confirms, and returns the
     new confirmed offset."""
-    committed = await anyio.to_thread.run_sync(_put_chunk, url, bytes(pending[:count]), sent, total)
+    committed = await _put_chunk(url, bytes(pending[:count]), sent, total)
     if committed >= total:
         pending.clear()
         return total
@@ -776,7 +840,7 @@ async def _send_link_chunk(url: str, pending: bytearray, count: int, sent: int, 
 
 async def receive_link_upload(token: str, length: int | None, body, fulcra_for) -> dict:
     """Save the file PUT to an upload link. ``body`` yields the request's bytes;
-    ``fulcra_for(grant_id)`` gives the client to act as.
+    ``await fulcra_for(grant_id)`` gives the client to act as.
 
     A link saves one file. Once it has, sending to it again returns the same
     result without storing anything, so a retry after a lost reply is safe.
@@ -818,10 +882,8 @@ async def receive_link_upload(token: str, length: int | None, body, fulcra_for) 
         raise LinkUploadError(409, LINK_BUSY)
     try:
         path = record["path"]
-        fulcra = await anyio.to_thread.run_sync(fulcra_for, record["grant_id"])
-        session = await anyio.to_thread.run_sync(
-            _create_upload_session, fulcra, path, length, guess_content_type(path)
-        )
+        fulcra = await fulcra_for(record["grant_id"])
+        session = await _create_upload_session(fulcra, path, length, guess_content_type(path))
         # `sent` is what storage has confirmed; `pending` holds every byte after
         # it. Storage may confirm only part of a chunk, and the rest is resent.
         url, sent, pending = session["url"], 0, bytearray()

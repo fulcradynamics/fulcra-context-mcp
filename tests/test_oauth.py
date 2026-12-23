@@ -249,7 +249,7 @@ async def test_file_links_are_made_for_the_caller_s_login(
 ):
     """Through the real endpoint: tools run in worker threads, and must still
     find the request's login."""
-    fake_fulcra.resolve_filepath.return_value = [
+    fake_fulcra.files.resolve.return_value = [
         {"id": "file-1", "name": "q3.xlsx", "path": "/reports/q3.xlsx", "size": 3}
     ]
     monkeypatch.setattr(settings, "fulcra_environment", "hosted")
@@ -270,6 +270,41 @@ async def test_file_links_are_made_for_the_caller_s_login(
     token = re.search(rf"https://mcp\.example{link}([A-Za-z0-9_-]+)", response.text).group(1)
     kind = "upload_links" if "upload" in link else "download_links"
     assert file_transfer._load_record(kind, token)["grant_id"] == grant
+
+
+async def test_a_chunk_upload_finds_the_caller_s_login_on_the_event_loop(
+    monkeypatch, tmp_path, fake_fulcra, authorize
+):
+    """upload_file_chunk is async, so it looks the login up with an await
+    rather than from a worker thread, and the upload stays the caller's."""
+    import base64
+
+    stored = []
+    monkeypatch.setattr(settings, "fulcra_environment", "hosted")
+    monkeypatch.setattr(settings, "state_path", tmp_path)
+    monkeypatch.setattr(file_transfer, "STORAGE_TRANSPORT", httpx.MockTransport(
+        lambda request: stored.append(request.content) or httpx.Response(200)))
+    fake_fulcra.fulcra_api.return_value = b'{"url": "https://storage.example/u", "file": {}}'
+    authorize("mcp_owner")
+    authorize("mcp_other", grant="another-login")
+
+    def call(name, arguments):
+        return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+
+    def headers(bearer):
+        return {"Authorization": f"Bearer {bearer}", "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json"}
+
+    async with app.router.lifespan_context(app), http_client() as client:
+        started = await client.post("/mcp", json=call("start_file_upload", {"path": "/a.txt", "size": 3}),
+                                    headers=headers("mcp_owner"))
+        upload_id = re.search(r'\\?"upload_id\\?": ?\\?"([A-Za-z0-9_-]+)', started.text).group(1)
+        chunk = {"upload_id": upload_id, "offset": 0, "data": base64.b64encode(b"abc").decode()}
+        other = await client.post("/mcp", json=call("upload_file_chunk", chunk), headers=headers("mcp_other"))
+        mine = await client.post("/mcp", json=call("upload_file_chunk", chunk), headers=headers("mcp_owner"))
+
+    assert "No upload" in other.text and stored == [b"abc"]
+    assert mine.status_code == 200 and '"done":true' in mine.text.replace(" ", "")
 
 
 def test_without_a_configured_origin_links_point_at_localhost(monkeypatch):

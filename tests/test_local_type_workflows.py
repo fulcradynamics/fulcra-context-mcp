@@ -14,15 +14,16 @@ import asyncio
 import json
 import os
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 from uuid import UUID, uuid4
 
+import httpx
 import jsonschema
 import pytest
-from fulcra_api.core import FulcraAPI
+from conftest import serving
+from fulcra_api.client import AsyncFulcraAPI
+from fulcra_api.credentials import FulcraCredentials
 
 import fulcra_mcp.tools as tools_module
 
@@ -32,56 +33,43 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+class LocalServices(httpx.AsyncBaseTransport):
+    """Sends each request to the local service for its first path segment,
+    with the dev services' identity headers instead of a login. Redirects
+    come back here too, so they keep the headers."""
+
+    PORTS: ClassVar = {"data": 8083, "input": 8086, "user": 8081, "ingest": 8000}
+
+    def __init__(self, user_id: str):
+        self.user_id = user_id
+        self.inner = httpx.AsyncHTTPTransport()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        port = self.PORTS[request.url.path.split("/")[1]]
+        request.url = request.url.copy_with(scheme="http", host="localhost", port=port)
+        request.headers["Host"] = f"localhost:{port}"
+        request.headers["X-FULCRA-USERID"] = self.user_id
+        request.headers["X-FULCRA-SCOPE"] = "openid email profile"
+        return await self.inner.handle_async_request(request)
 
 
-class LocalFulcra(FulcraAPI):
+class LocalFulcra(AsyncFulcraAPI):
     def __init__(self, user_id):
-        super().__init__(oidc_audience="http://localhost:8008/")
         self.user_id = str(UUID(user_id))
-        self.opener = urllib.request.build_opener(NoRedirect())
+        super().__init__(
+            oidc_audience="http://localhost:8008/",
+            # The dev services read the identity headers; the token is a placeholder.
+            credentials=FulcraCredentials(
+                access_token="local-dev",
+                access_token_expiration=datetime.now(UTC) + timedelta(days=1),
+            ),
+            http_client=httpx.AsyncClient(
+                transport=LocalServices(self.user_id), follow_redirects=True, timeout=20
+            ),
+        )
 
     def get_fulcra_userid(self):
         return self.user_id
-
-    def fulcra_api(
-        self, url_path, method="GET", query=None, data=None,
-        return_http_response=False, content_type="application/json",
-        authenticated=True,
-    ):
-        path = "/" + urllib.parse.urlparse(url_path).path.lstrip("/")
-        port = {"data": 8083, "input": 8086, "user": 8081, "ingest": 8000}[
-            path.split("/")[1]
-        ]
-        url = f"http://localhost:{port}{path}"
-        if query:
-            url += "?" + urllib.parse.urlencode(query, doseq=True)
-        payload = None
-        if data is not None:
-            if content_type == "application/x-jsonl":
-                payload = "\n".join(json.dumps(r) for r in data) + "\n"
-            else:
-                payload = json.dumps(data)
-            payload = payload.encode()
-        headers = {
-            "X-FULCRA-USERID": self.user_id,
-            "X-FULCRA-SCOPE": "openid email profile",
-            "Content-Type": content_type,
-        }
-        request = urllib.request.Request(url, payload, headers, method=method)
-        try:
-            response = self.opener.open(request, timeout=20)
-        except urllib.error.HTTPError as error:
-            if error.code != 303:
-                raise
-            # Re-route redirects to the internal service, retaining dev headers.
-            return self.fulcra_api(error.headers["Location"])
-        if return_http_response:
-            return response
-        with response:
-            return response.read()
 
 
 def payload(text):
@@ -91,7 +79,7 @@ def payload(text):
 @pytest.fixture
 def local_fulcra(monkeypatch):
     source = LocalFulcra(os.environ["FULCRA_LOCAL_AUDIT_USER"])
-    monkeypatch.setattr(tools_module, "get_fulcra_object", lambda: source)
+    monkeypatch.setattr(tools_module, "get_async_fulcra_object", serving(lambda: source))
     return source
 
 
@@ -132,7 +120,7 @@ CASES = [
 @pytest.mark.parametrize("base,options,value,duration", CASES)
 async def test_create_record_read_archive_restore(call, local_fulcra, base, options, value, duration):
     marker = f"mcp-type-audit-{uuid4()}"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = (now - timedelta(hours=1)).isoformat()
     end = (now + timedelta(hours=1)).isoformat()
     created = await call("create_data_type", {
@@ -147,7 +135,7 @@ async def test_create_record_read_archive_restore(call, local_fulcra, base, opti
     try:
         catalog = payload(await call("get_data_catalog", {"data_type": type_id}))
         assert any(e["id"] == type_id for group in catalog.values() for e in group)
-        tag = local_fulcra.create_tag(tag_name)
+        tag = await local_fulcra.tags.create(tag_name)
         args = {"data_type": type_id, "note": marker, "start_time": start, "tags": [tag_name]}
         if duration:
             args["end_time"] = now.isoformat()
@@ -171,19 +159,19 @@ async def test_create_record_read_archive_restore(call, local_fulcra, base, opti
         await wait_for_record(call, type_id, start, end, lambda r: r.get("note") == marker)
     finally:
         if row:
-            local_fulcra.record_data_type("DeletedRecord", [{
+            await local_fulcra.records.upload("DeletedRecord", [{
                 "data_type": type_id.split("/")[0], "record_id": row["id"],
             }], "v1" if base in ("event", "metric") else "v1alpha1")
         await call("archive_data_type", {"data_type": type_id})
         if tag:
-            local_fulcra.delete_tag(tag["id"])
+            await local_fulcra.tags.delete(tag["id"])
 
 
 async def test_v1_nested_workspace_and_peer_read(call, local_fulcra):
     peer_id = os.environ.get("FULCRA_LOCAL_AUDIT_PEER")
     if not peer_id:
         pytest.skip("requires FULCRA_LOCAL_AUDIT_PEER")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = (now - timedelta(minutes=5)).isoformat()
     end = (now + timedelta(minutes=5)).isoformat()
     envelope = {"message_id": str(uuid4()), "body": "Review message", "recipients": ["peer"]}
@@ -211,17 +199,17 @@ async def test_v1_nested_workspace_and_peer_read(call, local_fulcra):
         }))
         share_id = shared["datashare_id"]
         peer = LocalFulcra(peer_id)
-        tools_module.get_fulcra_object = lambda: peer
+        tools_module.get_async_fulcra_object = serving(lambda: peer)
         received = await wait_for_record(call, type_id, start, end,
                                          lambda r: r.get("coord") == envelope,
                                          fulcra_userid=local_fulcra.user_id)
         assert received["coord"] == envelope
     finally:
-        tools_module.get_fulcra_object = lambda: local_fulcra
+        tools_module.get_async_fulcra_object = serving(lambda: local_fulcra)
         if share_id:
             await call("delete_share", {"share_id": share_id})
         if row:
-            local_fulcra.record_data_type("DeletedRecord", [{
+            await local_fulcra.records.upload("DeletedRecord", [{
                 "data_type": "Event", "record_id": row["id"],
             }], "v1")
         await call("archive_data_type", {"data_type": type_id})
@@ -240,7 +228,7 @@ async def test_nested_schema_constraints_survive_catalog_roundtrip(call, local_f
     try:
         # The ETL validates the original schema, so accepting this locally can
         # yield an upload ID followed by a silently dropped record.
-        errors = local_fulcra.validate_records(type_id, [{"coord": {"body": 42}}], "v1")
+        errors = await local_fulcra.records.validate(type_id, [{"coord": {"body": 42}}], "v1")
         assert errors, "invalid nested message passed SDK validation"
     finally:
         await call("archive_data_type", {"data_type": type_id})
@@ -263,7 +251,7 @@ async def test_peer_can_discover_shared_v1_fields(call, local_fulcra):
         }))
         share_id = shared["datashare_id"]
         peer = LocalFulcra(peer_id)
-        tools_module.get_fulcra_object = lambda: peer
+        tools_module.get_async_fulcra_object = serving(lambda: peer)
         text = await call("get_data_catalog", {
             "data_type": type_id, "fulcra_userid": local_fulcra.user_id,
         })
@@ -273,7 +261,7 @@ async def test_peer_can_discover_shared_v1_fields(call, local_fulcra):
         assert entries[0]["recordable"] is False
         assert entries[0]["fulcra_userid"] == local_fulcra.user_id
     finally:
-        tools_module.get_fulcra_object = lambda: local_fulcra
+        tools_module.get_async_fulcra_object = serving(lambda: local_fulcra)
         if share_id:
             await call("delete_share", {"share_id": share_id})
         await call("archive_data_type", {"data_type": type_id})
@@ -294,7 +282,7 @@ async def test_nullable_schema_catalog_matches_sdk_validation(call, local_fulcra
     assert created.startswith("Created data type "), created
     type_id = created.split(": ", 1)[0].removeprefix("Created data type ")
     try:
-        assert not local_fulcra.validate_records(type_id, [{"state": None}], "v1")
+        assert not await local_fulcra.records.validate(type_id, [{"state": None}], "v1")
         catalog = payload(await call("get_data_catalog", {"data_type": type_id}))
         [entry] = [e for group in catalog.values() for e in group]
         assert entry["required_fields"] == ["state"]
@@ -319,7 +307,7 @@ async def test_connection_channel_lifecycle(call, local_fulcra):
     if not peer_id:
         pytest.skip("requires FULCRA_LOCAL_AUDIT_PEER")
     peer = LocalFulcra(peer_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = (now - timedelta(minutes=5)).isoformat()
     end = (now + timedelta(minutes=5)).isoformat()
     fields = {"properties": {"sender": {"type": "string"}, "body": {"type": "string"}},
@@ -347,14 +335,14 @@ async def test_connection_channel_lifecycle(call, local_fulcra):
         share_id = shared["datashare_id"]
 
         async def peer_rows():
-            tools_module.get_fulcra_object = lambda: peer
+            tools_module.get_async_fulcra_object = serving(lambda: peer)
             try:
                 text = await call("get_records", {
                     "data_type": type_id, "start_time": start, "end_time": end,
                     "fulcra_userid": local_fulcra.user_id,
                 })
             finally:
-                tools_module.get_fulcra_object = lambda: local_fulcra
+                tools_module.get_async_fulcra_object = serving(lambda: local_fulcra)
             return text, json.loads(text[text.index("["):]) if "[" in text else None
 
         async def peer_sees_it():
@@ -383,7 +371,7 @@ async def test_connection_channel_lifecycle(call, local_fulcra):
         assert "No data type found" not in text
 
         # The peer shares a channel of its own; this user declines it.
-        tools_module.get_fulcra_object = lambda: peer
+        tools_module.get_async_fulcra_object = serving(lambda: peer)
         peer_created = await call("create_data_type", {
             "base_type": "event", "name": f"mcp-channel-audit-peer-{uuid4()}",
             "description": "Disposable connection request audit", "fields": fields,
@@ -393,7 +381,7 @@ async def test_connection_channel_lifecycle(call, local_fulcra):
             "name": "Disposable connection request", "data_types": [peer_type_id],
             "with_user_ids": [local_fulcra.user_id],
         }))["datashare_id"]
-        tools_module.get_fulcra_object = lambda: local_fulcra
+        tools_module.get_async_fulcra_object = serving(lambda: local_fulcra)
         incoming = payload(await call("list_shares", {"direction": "incoming"}))["incoming"]
         [grant] = [g for g in incoming if g.get("datashare_id") == peer_share_id]
         left = await call("delete_share", {"share_id": grant["grant_id"]})
@@ -401,13 +389,13 @@ async def test_connection_channel_lifecycle(call, local_fulcra):
         incoming = payload(await call("list_shares", {"direction": "incoming"}))["incoming"]
         assert not [g for g in incoming if g.get("datashare_id") == peer_share_id]
     finally:
-        tools_module.get_fulcra_object = lambda: local_fulcra
+        tools_module.get_async_fulcra_object = serving(lambda: local_fulcra)
         if share_id:
             await call("delete_share", {"share_id": share_id})
         if peer_type_id:
-            tools_module.get_fulcra_object = lambda: peer
+            tools_module.get_async_fulcra_object = serving(lambda: peer)
             if peer_share_id:
                 await call("delete_share", {"share_id": peer_share_id})
             await call("archive_data_type", {"data_type": peer_type_id})
-            tools_module.get_fulcra_object = lambda: local_fulcra
+            tools_module.get_async_fulcra_object = serving(lambda: local_fulcra)
         await call("archive_data_type", {"data_type": type_id})

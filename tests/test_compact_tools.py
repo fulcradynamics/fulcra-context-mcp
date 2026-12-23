@@ -74,7 +74,7 @@ async def test_only_object_results_keep_an_output_schema(client):
 
 
 async def test_text_results_are_sent_once(client, fake_fulcra):
-    fake_fulcra.get_user_info.return_value = {"userid": "u1"}
+    fake_fulcra.user.info.return_value = {"userid": "u1"}
     result = await client.call_tool_mcp("get_user_info", {})
     assert result.structured_content is None
     assert result.content[0].text.startswith("User information: ")

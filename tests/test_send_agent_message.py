@@ -2,17 +2,18 @@
 import json
 import pytest
 from fulcra_mcp import tools
+from conftest import records_from, serving
 from test_connection_send import API, OUT, OWN, PEER, MID, TARGET
 
 @pytest.fixture
 def connected(monkeypatch):
     api = API()
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     def own_records(api, entry, *args, **kwargs):
         assert entry['fulcra_userid'] == OWN, 'Sending must not retrieve peer records'
         assert entry['id'] == OUT
         return api.rows
-    monkeypatch.setattr(tools.records, 'get_records', own_records)
+    monkeypatch.setattr(API, 'records', records_from(own_records), raising=False)
     return api
 
 async def test_sends_on_your_channel_and_reports_verified_id(call, connected, monkeypatch):
@@ -65,22 +66,24 @@ async def test_bad_priority_refused_by_schema(client, connected):
     assert result.is_error and not connected.writes
 
 async def test_http_denial_is_nonretryable_tool_response(call, connected):
-    from urllib.error import HTTPError
-    connected.failure = HTTPError('synthetic', 403, 'denied', {}, None)
+    from fulcra_api.exceptions import FulcraAPIError
+    connected.failure = FulcraAPIError(403, 'denied')
     result = json.loads(await call('send_agent_message', dict(connection=OUT, sender='a', body='x', record_id=MID)))
     assert result['status'] == 'rejected' and result['retryable'] is False
     assert len(connected.writes) == 1
 
 async def test_rejects_group_and_malformed_connection(call, connected):
-    connected.shares[0]['permissions'].append({'allowed_fulcra_userid':MID})
+    connected.datashares[0]['permissions'].append({'allowed_fulcra_userid':MID})
     for connection in (PEER, ' '+PEER):
         result = json.loads(await call('send_agent_message', dict(connection=connection, sender='a', body='x', record_id=MID)))
         assert result['status'] == 'rejected' and not connected.writes
 
 async def test_latest_has_no_required_range_and_uses_sdk(call, fake_fulcra, monkeypatch):
-    fake_fulcra.resolve_data_type.return_value = [{'id':OUT,'fulcra_userid':OWN,'api_version':'v1','record_spec':{'type':'event'}}]
+    fake_fulcra.catalog.resolve.return_value = [{'id':OUT,'fulcra_userid':OWN,'api_version':'v1','record_spec':{'type':'event'}}]
     fake_fulcra.get_fulcra_userid.return_value = OWN
-    fake_fulcra.fulcra_v1_records.return_value = json.dumps({'id':MID,'body':'hello'})
+    fake_fulcra.records.get.return_value = [{'id':MID,'body':'hello'}]
     text = await call('get_records', {'data_type':OUT,'latest':True})
     assert MID in text
-    assert fake_fulcra.fulcra_v1_records.call_args.args == ('{__name__="'+OUT+'"}',)
+    entry, start, end = fake_fulcra.records.get.call_args.args
+    assert entry['id'] == OUT and (start, end) == (None, None)
+    assert fake_fulcra.records.get.call_args.kwargs == {'latest': True}

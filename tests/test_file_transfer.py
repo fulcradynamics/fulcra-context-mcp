@@ -8,8 +8,13 @@ import json
 import threading
 import time
 
+import anyio
 import pytest
+from conftest import download
 from fastapi.testclient import TestClient
+from fulcra_api.client import FileDownload
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
+import httpx
 from openpyxl import Workbook
 
 import fulcra_mcp.file_transfer as ft
@@ -25,7 +30,7 @@ def state_dir(tmp_path, monkeypatch):
 
 
 def _download_returns(fake_fulcra, data: bytes):
-    fake_fulcra.download_file.return_value = io.BytesIO(data)
+    fake_fulcra.files.download.return_value = download(data)
 
 
 def _xlsx() -> bytes:
@@ -45,12 +50,12 @@ def _xlsx() -> bytes:
 
 
 async def test_a_file_is_served_as_a_blob_resource(client, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, size=4)]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, size=4)]
     _download_returns(fake_fulcra, b"\x00\x01\xff\xfe")
 
     [content] = await client.read_resource("fulcra://files/reports/q3%20final.xlsx")
 
-    fake_fulcra.resolve_filepath.assert_called_once_with(
+    fake_fulcra.files.resolve.assert_called_once_with(
         "/reports/q3 final.xlsx", fulcra_userid=None
     )
     assert base64.b64decode(content.blob) == b"\x00\x01\xff\xfe"
@@ -61,32 +66,45 @@ async def test_a_file_is_served_as_a_blob_resource(client, fake_fulcra):
 
 async def test_a_resource_path_is_decoded_once(client, fake_fulcra):
     # A file literally named "literal%20name.txt" is encoded as %2520.
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="literal%20name.txt", size=2)]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="literal%20name.txt", size=2)]
     _download_returns(fake_fulcra, b"hi")
 
     await client.read_resource(ft.file_resource_uri("/docs/literal%20name.txt"))
 
-    fake_fulcra.resolve_filepath.assert_called_once_with(
+    fake_fulcra.files.resolve.assert_called_once_with(
         "/docs/literal%20name.txt", fulcra_userid=None
     )
 
 
 async def test_a_shared_file_resource_reads_as_that_user(client, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="a.txt", size=2)]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="a.txt", size=2)]
     _download_returns(fake_fulcra, b"hi")
 
     [content] = await client.read_resource("fulcra://users/u-2/files/notes/a.txt")
 
-    fake_fulcra.resolve_filepath.assert_called_once_with("/notes/a.txt", fulcra_userid="u-2")
+    fake_fulcra.files.resolve.assert_called_once_with("/notes/a.txt", fulcra_userid="u-2")
     assert content.text == "hi"
 
 
 async def test_a_file_too_large_for_one_message_points_to_a_link(client, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, size=ft.MAX_RESOURCE_BYTES + 1)]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, size=ft.MAX_RESOURCE_BYTES + 1)]
 
     with pytest.raises(Exception, match="as_link=true"):
         await client.read_resource("fulcra://files/reports/q3.xlsx")
-    fake_fulcra.download_file.assert_not_called()
+    fake_fulcra.files.download.assert_not_called()
+
+
+async def test_a_file_larger_than_its_record_says_is_refused_unread(client, fake_fulcra, monkeypatch):
+    """The record's size can be missing or stale: the download is read only up
+    to the limit, never the whole file."""
+    monkeypatch.setattr(ft, "MAX_RESOURCE_BYTES", 10)
+    fake_fulcra.files.resolve.return_value = [dict(FILE, size=None)]
+    response = LimitedResponse(b"x" * 100)
+    fake_fulcra.files.download.return_value = response
+
+    with pytest.raises(Exception, match="as_link=true"):
+        await client.read_resource("fulcra://files/reports/q3.xlsx")
+    assert response.asked == [11] and response.closed
 
 
 # --- the panel -------------------------------------------------------------------
@@ -136,19 +154,19 @@ async def test_the_files_prompt_asks_for_the_file_manager(client, fake_fulcra, a
 
 
 async def test_open_file_manager_preserves_shared_owner(call, fake_fulcra):
-    fake_fulcra.list_files.return_value = {"folders": [], "files": [FILE]}
+    fake_fulcra.files.list.return_value = {"folders": [], "files": [FILE]}
     owner = "00000000-0000-4000-8000-000000000002"
     text = await call("open_file_manager", {"path": "/reports", "fulcra_userid": owner})
-    fake_fulcra.list_files.assert_called_once_with("/reports", fulcra_userid=owner)
+    fake_fulcra.files.list.assert_called_once_with("/reports", fulcra_userid=owner)
     assert owner in text and "read-only" in text
 
 
 async def test_open_file_manager_helps_clients_without_the_panel(call, fake_fulcra):
-    fake_fulcra.list_files.return_value = {"folders": ["/reports/2026"], "files": [FILE]}
+    fake_fulcra.files.list.return_value = {"folders": ["/reports/2026"], "files": [FILE]}
 
     text = await call("open_file_manager", {"path": "reports"})
 
-    fake_fulcra.list_files.assert_called_once_with("/reports", fulcra_userid=None)
+    fake_fulcra.files.list.assert_called_once_with("/reports", fulcra_userid=None)
     assert "write_file" in text and "as_link=true" in text
     assert '"q3.xlsx"' in text
 
@@ -161,7 +179,7 @@ def put_chunks(monkeypatch):
     """Stand in for the storage service: commits every chunk it's given."""
     sent = []
 
-    def fake_put(url, data, start, total):
+    async def fake_put(url, data, start, total):
         sent.append((url, data, start, total))
         return start + len(data)
 
@@ -296,7 +314,10 @@ async def test_an_empty_file_uploads(client, fake_fulcra, put_chunks):
 async def test_someone_elses_upload_is_unknown(client, fake_fulcra, put_chunks, monkeypatch):
     _start(fake_fulcra, 1)
     started = await _structured(client, "start_file_upload", {"path": "/a.bin", "size": 1})
-    monkeypatch.setattr(ft, "current_grant_id", lambda: "another-login")
+    async def another_login():
+        return "another-login"
+
+    monkeypatch.setattr(ft, "request_grant_id", another_login)
 
     result = await client.call_tool(
         "upload_file_chunk",
@@ -307,15 +328,86 @@ async def test_someone_elses_upload_is_unknown(client, fake_fulcra, put_chunks, 
     assert result.is_error and "No upload" in result.content[0].text
 
 
-def test_put_chunk_reads_partial_progress(monkeypatch):
-    import urllib.error
+@pytest.fixture
+def storage(monkeypatch):
+    """Answer the storage client's requests with ``storage.answer(request)``,
+    and record them in ``storage.requests``."""
 
-    def resume_incomplete(request):
-        assert request.get_header("Content-range") == "bytes 0-3/10"
-        raise urllib.error.HTTPError(request.full_url, 308, "Resume", {"Range": "bytes=0-3"}, None)
+    class Storage:
+        requests = []
 
-    monkeypatch.setattr(ft.urllib.request, "urlopen", resume_incomplete)
-    assert ft._put_chunk("https://storage.example/u", b"abcd", 0, 10) == 4
+        @staticmethod
+        def answer(request):
+            return httpx.Response(200)
+
+    def handler(request):
+        Storage.requests.append(request)
+        return Storage.answer(request)
+
+    monkeypatch.setattr(ft, "STORAGE_TRANSPORT", httpx.MockTransport(handler))
+    monkeypatch.setattr(ft, "_storage_clients", ft.weakref.WeakKeyDictionary())
+    Storage.requests = []
+    return Storage
+
+
+async def test_put_chunk_sends_its_range_and_reads_partial_progress(storage):
+    storage.answer = lambda request: httpx.Response(308, headers={"Range": "bytes=0-3"})
+
+    assert await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10) == 4
+    [request] = storage.requests
+    assert request.method == "PUT" and request.content == b"abcd"
+    assert request.headers["Content-Range"] == "bytes 0-3/10"
+    assert request.headers["Content-Length"] == "4"
+    assert request.headers["User-Agent"].startswith("fulcra-")
+    assert "Authorization" not in request.headers  # the URL is the credential
+
+
+async def test_put_chunk_without_a_range_means_nothing_is_stored_yet(storage):
+    storage.answer = lambda request: httpx.Response(308)
+    assert await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10) == 0
+
+
+async def test_put_chunk_reports_a_finished_upload(storage):
+    assert await ft._put_chunk("https://storage.example/u", b"abcd", 6, 10) == 10
+    assert storage.requests[0].headers["Content-Range"] == "bytes 6-9/10"
+
+
+async def test_put_chunk_with_no_data_asks_how_much_arrived(storage):
+    storage.answer = lambda request: httpx.Response(308, headers={"Range": "bytes=0-5"})
+    assert await ft._put_chunk("https://storage.example/u", b"", 6, 10) == 6
+    assert storage.requests[0].headers["Content-Range"] == "bytes */10"
+
+
+async def test_put_chunk_raises_a_refusal_like_fulcra_api_without_the_url(storage):
+    secret_url = "https://storage.example/u?upload_id=secret-session"
+    storage.answer = lambda request: httpx.Response(403, text="signature expired")
+
+    with pytest.raises(FulcraAPIError) as error:
+        await ft._put_chunk(secret_url, b"abcd", 0, 10)
+    assert error.value.status_code == 403 and "signature expired" in str(error.value)
+    assert "secret-session" not in str(error.value) and error.value.url is None
+
+
+async def test_put_chunk_raises_a_timeout_like_fulcra_api_without_the_url(storage):
+    def stall(request):
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    storage.answer = stall
+    with pytest.raises(FulcraTimeoutError) as error:
+        await ft._put_chunk("https://storage.example/u?upload_id=secret-session", b"abcd", 0, 10)
+    assert "secret-session" not in str(error.value)
+
+
+async def test_the_storage_client_is_shared_and_keeps_no_cookies(storage):
+    storage.answer = lambda request: httpx.Response(308, headers={"Set-Cookie": "session=one-user"})
+
+    await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10)
+    await ft._put_chunk("https://storage.example/u", b"abcd", 0, 10)
+
+    assert len(ft._storage_clients) == 1
+    assert "Cookie" not in storage.requests[1].headers
+    await ft.close_storage_client()
+    assert len(ft._storage_clients) == 0
 
 
 # --- download links ----------------------------------------------------------------
@@ -325,7 +417,7 @@ async def test_a_local_server_saves_the_file_to_downloads(call, fake_fulcra, tmp
     monkeypatch.setattr(ft.Path, "home", lambda: tmp_path)
     (tmp_path / "Downloads").mkdir()
     (tmp_path / "Downloads" / "q3.xlsx").write_bytes(b"old")
-    fake_fulcra.resolve_filepath.return_value = [FILE]
+    fake_fulcra.files.resolve.return_value = [FILE]
     _download_returns(fake_fulcra, b"spreadsheet")
 
     text = await call("read_file", {"path": "/reports/q3.xlsx", "as_link": True})
@@ -339,11 +431,14 @@ async def test_a_local_server_saves_the_file_to_downloads(call, fake_fulcra, tmp
 def hosted(monkeypatch):
     monkeypatch.setattr(settings, "fulcra_environment", "hosted")
     monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example")
-    monkeypatch.setattr(ft, "current_grant_id", lambda: "grant-1")
+    async def request_grant_id():
+        return "grant-1"
+
+    monkeypatch.setattr(ft, "request_grant_id", request_grant_id)
 
 
 async def test_a_hosted_server_makes_a_short_lived_link(call, fake_fulcra, hosted):
-    fake_fulcra.resolve_filepath.return_value = [FILE]
+    fake_fulcra.files.resolve.return_value = [FILE]
 
     link = json.loads(await call("read_file", {"path": "/reports/q3.xlsx", "as_link": True}))
 
@@ -364,10 +459,14 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
         "tok",
         {"grant_id": "g", "file_id": "f-1", "fulcra_userid": None, "name": "Q3 résumé.xlsx", "expires_at": time.time() + 60},
     )
-    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: fake_fulcra)
-    upstream = io.BytesIO(b"spreadsheet")
-    upstream.headers = {"Content-Length": "11"}
-    fake_fulcra.download_file.return_value = upstream
+    async def fulcra_for_grant(grant_id):
+        return fake_fulcra
+
+    monkeypatch.setattr(routes, "fulcra_for_grant", fulcra_for_grant)
+    upstream = FileDownload(httpx.Response(
+        200, headers={"Content-Length": "11"}, stream=_AsyncBody([b"spread", b"sheet"])
+    ))
+    fake_fulcra.files.download.return_value = upstream
 
     response = TestClient(app).get("/files/download/tok")
 
@@ -375,6 +474,63 @@ def test_the_download_route_streams_the_file(fake_fulcra, monkeypatch):
     assert "attachment" in response.headers["content-disposition"]
     assert "filename*=UTF-8''Q3%20r%C3%A9sum%C3%A9.xlsx" in response.headers["content-disposition"]
     assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert upstream.closed and upstream.response.stream.closed
+
+
+class _AsyncBody(httpx.AsyncByteStream):
+    """A response body as it arrives from Fulcra, in chunks; endless without any."""
+
+    def __init__(self, chunks=None):
+        self.chunks, self.closed = chunks, False
+
+    async def __aiter__(self):
+        if self.chunks is None:
+            while True:
+                yield b"x" * 1024
+        for chunk in self.chunks:
+            yield chunk
+
+    async def aclose(self):
+        self.closed = True
+
+
+def _Download():
+    """A download that never ends, as one still arriving would look."""
+    return FileDownload(httpx.Response(200, stream=_AsyncBody()))
+
+
+@pytest.mark.parametrize("spec_version", ["2.4", "2.0"])
+async def test_the_download_route_closes_the_download_when_the_browser_leaves(spec_version):
+    """A download holds its connection until closed, and Starlette closes
+    neither the body nor runs a background task after a disconnect."""
+    from fulcra_mcp.http_server.routes import _UpstreamFileResponse
+
+    upstream = _Download()
+    body_parts = 0
+    disconnected = anyio.Event()
+
+    async def send(message):
+        nonlocal body_parts
+        if message["type"] == "http.response.body":
+            body_parts += 1
+            if body_parts == 2:
+                if spec_version == "2.4":
+                    raise OSError("connection reset")  # how ASGI 2.4 servers report it
+                disconnected.set()
+                await anyio.sleep_forever()
+
+    async def receive():
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    scope = {"type": "http", "asgi": {"spec_version": spec_version}}
+    with anyio.fail_after(5):
+        try:
+            await _UpstreamFileResponse(upstream, media_type="text/plain")(scope, receive, send)
+        except Exception:
+            pass  # Starlette's ClientDisconnect, on 2.4
+    assert body_parts == 2
+    assert upstream.closed and upstream.response.stream.closed
 
 
 def test_an_expired_link_says_so(fake_fulcra):
@@ -392,7 +548,7 @@ def test_an_expired_link_says_so(fake_fulcra):
 
 
 async def test_read_file_returns_a_spreadsheet_as_csv(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [FILE]
+    fake_fulcra.files.resolve.return_value = [FILE]
     _download_returns(fake_fulcra, _xlsx())
 
     text = await call("read_file", {"path": "/reports/q3.xlsx"})
@@ -402,16 +558,20 @@ async def test_read_file_returns_a_spreadsheet_as_csv(call, fake_fulcra):
     assert '"say ""hi"", ok"' in text
 
 
-class LimitedResponse(io.BytesIO):
+class _Recording(FileDownload):
     """A download that records how much was asked of it."""
 
-    def __init__(self, data):
-        super().__init__(data)
-        self.asked = []
+    asked: list[int]
 
-    def read(self, size=-1):
+    async def aread(self, size=-1):
         self.asked.append(size)
-        return super().read(size)
+        return await super().aread(size)
+
+
+def LimitedResponse(data: bytes) -> _Recording:
+    response = download(data, _Recording)
+    response.asked = []
+    return response
 
 
 def _sparse_xlsx(far_cell: str) -> bytes:
@@ -426,7 +586,7 @@ def _sparse_xlsx(far_cell: str) -> bytes:
 
 async def test_a_workbook_spanning_the_whole_grid_converts_within_bounds(call, fake_fulcra):
     data = _sparse_xlsx("XFD1048576")  # Excel's last cell
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, size=len(data))]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, size=len(data))]
     _download_returns(fake_fulcra, data)
 
     started = time.monotonic()
@@ -454,12 +614,12 @@ def test_conversion_stops_at_the_text_limit():
 
 
 async def test_a_large_spreadsheet_is_refused_before_downloading(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, size=ft.MAX_SPREADSHEET_FILE_BYTES + 1)]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, size=ft.MAX_SPREADSHEET_FILE_BYTES + 1)]
 
     text = await call("read_file", {"path": "/reports/q3.xlsx"})
 
     assert "too large to convert" in text and "as_link=true" in text
-    fake_fulcra.download_file.assert_not_called()
+    fake_fulcra.files.download.assert_not_called()
 
 
 async def test_conversion_runs_off_the_event_loop(call, fake_fulcra, monkeypatch):
@@ -476,19 +636,19 @@ async def test_conversion_runs_off_the_event_loop(call, fake_fulcra, monkeypatch
         seen["convert"] = threading.get_ident()
         return real_convert(data, max_chars)
 
-    fake_fulcra.resolve_filepath.side_effect = fake_resolve
+    fake_fulcra.files.resolve.side_effect = fake_resolve
     _download_returns(fake_fulcra, _xlsx())
     monkeypatch.setattr(ft, "spreadsheet_as_csv", recording_convert)
     await call("read_file", {"path": "/reports/q3.xlsx"})
 
-    assert seen["resolve"] != loop_thread
+    assert seen["resolve"] == loop_thread  # the API call waits on the loop
     assert seen["convert"] != loop_thread
 
 
 async def test_text_is_read_only_as_far_as_max_bytes(call, fake_fulcra):
     response = LimitedResponse("é".encode() * 50_000)  # 100,000 bytes
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="a.txt", size=100_000)]
-    fake_fulcra.download_file.return_value = response
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="a.txt", size=100_000)]
+    fake_fulcra.files.download.return_value = response
 
     text = await call("read_file", {"path": "/a.txt", "max_bytes": 1001})
 
@@ -500,8 +660,8 @@ async def test_text_is_read_only_as_far_as_max_bytes(call, fake_fulcra):
 
 async def test_max_bytes_is_capped(call, fake_fulcra):
     response = LimitedResponse(b"x" * 10)
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="a.txt", size=10)]
-    fake_fulcra.download_file.return_value = response
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="a.txt", size=10)]
+    fake_fulcra.files.download.return_value = response
 
     await call("read_file", {"path": "/a.txt", "max_bytes": 10**12})
 
@@ -510,8 +670,8 @@ async def test_max_bytes_is_capped(call, fake_fulcra):
 
 async def test_large_binary_with_include_binary_is_refused_after_a_bounded_read(call, fake_fulcra):
     response = LimitedResponse(b"\xff\xfe" * 500_000)
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="a.bin", size=1_000_000)]
-    fake_fulcra.download_file.return_value = response
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="a.bin", size=1_000_000)]
+    fake_fulcra.files.download.return_value = response
 
     text = await call("read_file", {"path": "/a.bin", "include_binary": True})
 
@@ -523,7 +683,7 @@ async def test_include_binary_still_returns_text_that_fits(call, fake_fulcra):
     # 80 KB of text fits in max_bytes even though its base64 (107 KB) wouldn't:
     # text is returned as text.
     body = "ü" * 40_000  # 80,000 bytes of UTF-8
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="notes.txt", size=80_000)]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="notes.txt", size=80_000)]
     _download_returns(fake_fulcra, body.encode())
 
     text = await call("read_file", {"path": "/notes.txt", "include_binary": True, "max_bytes": 100_000})
@@ -532,7 +692,7 @@ async def test_include_binary_still_returns_text_that_fits(call, fake_fulcra):
 
 
 async def test_read_file_on_other_binaries_says_what_to_do(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [dict(FILE, name="photo.jpg")]
+    fake_fulcra.files.resolve.return_value = [dict(FILE, name="photo.jpg")]
     _download_returns(fake_fulcra, b"\xff\xd8\xff\xe0")
 
     text = await call("read_file", {"path": "/photo.jpg"})
@@ -543,14 +703,14 @@ async def test_read_file_on_other_binaries_says_what_to_do(call, fake_fulcra):
 
 
 async def test_write_file_takes_base64_and_guesses_the_type(call, fake_fulcra):
-    fake_fulcra.upload_file.return_value = {"file": FILE}
+    fake_fulcra.files.upload.return_value = {"file": FILE}
 
     await call(
         "write_file",
         {"path": "/reports/q3.xlsx", "content": base64.b64encode(b"\x00\xffxl").decode(), "encoding": "base64"},
     )
 
-    fake_fulcra.upload_file.assert_called_once_with(
+    fake_fulcra.files.upload.assert_called_once_with(
         b"\x00\xffxl",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         4,
@@ -559,11 +719,11 @@ async def test_write_file_takes_base64_and_guesses_the_type(call, fake_fulcra):
 
 
 async def test_write_file_guesses_text_types(call, fake_fulcra):
-    fake_fulcra.upload_file.return_value = {"file": FILE}
+    fake_fulcra.files.upload.return_value = {"file": FILE}
 
     await call("write_file", {"path": "/state.json", "content": "{}"})
 
-    fake_fulcra.upload_file.assert_called_once_with(b"{}", "application/json", 2, "/state.json")
+    fake_fulcra.files.upload.assert_called_once_with(b"{}", "application/json", 2, "/state.json")
 
 
 @pytest.mark.parametrize(
@@ -582,7 +742,7 @@ async def test_write_file_refuses_bad_or_large_base64(
     assert larger in large and "open_file_manager" in large
     # The chunked-upload tools are for the file manager panel, not the model.
     assert "start_file_upload" not in large
-    fake_fulcra.upload_file.assert_not_called()
+    fake_fulcra.files.upload.assert_not_called()
 
 
 # --- upload links (write_file encoding="upload_link") --------------------------------
@@ -599,7 +759,7 @@ async def test_write_file_hands_out_an_upload_link(call, fake_fulcra, hosted):
     record = ft._load_record("upload_links", token)
     assert record["path"] == "/reports/q3.xlsx" and record["grant_id"] == "grant-1"
     assert token not in "".join(p.name for p in settings.state_path.rglob("*"))
-    fake_fulcra.upload_file.assert_not_called()
+    fake_fulcra.files.upload.assert_not_called()
 
 
 async def test_upload_link_mode_refuses_content_and_local_servers(call, fake_fulcra, hosted, monkeypatch):
@@ -611,7 +771,7 @@ async def test_upload_link_mode_refuses_content_and_local_servers(call, fake_ful
 
     assert "leave content empty" in with_content
     assert "uvx fulcra-api file upload" in local
-    fake_fulcra.upload_file.assert_not_called()
+    fake_fulcra.files.upload.assert_not_called()
 
 
 @pytest.fixture
@@ -622,12 +782,15 @@ def link_uploads(monkeypatch, put_chunks):
 
     sessions = []
 
-    def fake_session(fulcra, path, size, content_type):
+    async def fake_session(fulcra, path, size, content_type):
         sessions.append((path, size, content_type))
         return {"url": "https://storage.example/up", "file": dict(FILE, size=size)}
 
     monkeypatch.setattr(ft, "_create_upload_session", fake_session)
-    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: object())
+    async def fulcra_for_grant(grant_id):
+        return object()
+
+    monkeypatch.setattr(routes, "fulcra_for_grant", fulcra_for_grant)
     monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example")
     token = ft.make_upload_link("/reports/q3.xlsx", "grant-1").rsplit("/", 1)[1]
     return TestClient(app), token, sessions
@@ -658,7 +821,7 @@ def test_a_link_upload_resends_what_storage_did_not_confirm(link_uploads, monkey
     stored = bytearray()
     calls = []
 
-    def half_put(url, chunk, start, total):
+    async def half_put(url, chunk, start, total):
         # Like storage under load: confirm half of each of the first few
         # requests, then everything.
         calls.append((start, len(chunk)))
@@ -676,7 +839,10 @@ def test_a_link_upload_resends_what_storage_did_not_confirm(link_uploads, monkey
 
 def test_a_link_upload_that_storage_does_not_advance_fails_cleanly(link_uploads, monkeypatch):
     client, token, _ = link_uploads
-    monkeypatch.setattr(ft, "_put_chunk", lambda url, chunk, start, total: start)
+    async def no_progress(url, chunk, start, total):
+        return start
+
+    monkeypatch.setattr(ft, "_put_chunk", no_progress)
 
     response = client.put(f"/files/upload/{token}", content=b"abc")
 
@@ -737,8 +903,11 @@ async def test_a_body_that_disagrees_with_its_length_is_refused(
         for piece in pieces:
             yield piece
 
+    async def fulcra_for(grant_id):
+        return object()
+
     with pytest.raises(ft.LinkUploadError, match=message):
-        await ft.receive_link_upload(token, length, body(), lambda grant_id: object())
+        await ft.receive_link_upload(token, length, body(), fulcra_for)
     # the link can be used again
     assert ft._load_record("upload_links", token)["state"] == "new"
 
@@ -746,12 +915,15 @@ async def test_a_body_that_disagrees_with_its_length_is_refused(
 def test_a_failed_upload_can_be_retried_with_the_same_link(link_uploads, monkeypatch):
     client, token, sessions = link_uploads
 
-    def broken(url, data, start, total):
-        raise OSError("storage unreachable")
+    async def broken(url, data, start, total):
+        raise FulcraRequestError("storage unreachable")
+
+    async def works(url, data, start, total):
+        return start + len(data)
 
     monkeypatch.setattr(ft, "_put_chunk", broken)
     failed = client.put(f"/files/upload/{token}", content=b"abc")
-    monkeypatch.setattr(ft, "_put_chunk", lambda url, data, start, total: start + len(data))
+    monkeypatch.setattr(ft, "_put_chunk", works)
     retried = client.put(f"/files/upload/{token}", content=b"abc")
 
     assert failed.status_code == 502 and "Try again" in failed.text
@@ -774,7 +946,10 @@ def test_an_expired_or_ended_upload_link_says_so(link_uploads, monkeypatch, put_
 
     client, token, _ = link_uploads
     unknown = client.put("/files/upload/not-a-token", content=b"abc")
-    monkeypatch.setattr(routes, "fulcra_for_grant", lambda grant_id: None)
+    async def ended(grant_id):
+        return None
+
+    monkeypatch.setattr(routes, "fulcra_for_grant", ended)
     ended = client.put(f"/files/upload/{token}", content=b"abc")
 
     assert unknown.status_code == 410 and "expired" in unknown.text
@@ -843,10 +1018,11 @@ def _race_two_uploads(token):
         async def body():
             yield b"abc"
 
+        async def fulcra_for(grant_id):
+            return object()
+
         try:
-            outcomes[i] = asyncio.run(
-                ft.receive_link_upload(token, 3, body(), lambda grant_id: object())
-            )
+            outcomes[i] = asyncio.run(ft.receive_link_upload(token, 3, body(), fulcra_for))
         except ft.LinkUploadError as e:
             outcomes[i] = e.status
 

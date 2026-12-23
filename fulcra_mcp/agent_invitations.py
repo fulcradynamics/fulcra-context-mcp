@@ -9,19 +9,22 @@ import re
 import secrets
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from threading import RLock
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 
 from fulcra_api import connections
 
 from .connection import UUID_PATTERN, _uuid, channel_entry, _authorize
 from .connection_compatibility import SHARE_NAME_PREFIX
 from .channel_metadata import parse_metadata, write_metadata, save_metadata, add_peer, save_peer, is_template
+from .user_locks import user_lock
 
 
 STANDING_NAME = 'connect-our-agents-standing-invitation'
 
-LOCK = RLock()  # Storage has no compare-and-swap; serialize this worker.
+# Storage has no compare-and-swap: one user's invitation updates take turns
+# in this process (see user_locks). Not re-entrant: helpers called with it
+# held (_prepare) don't take it.
+LOCK = 'invitations'
 CODE = re.compile('[0-9a-f]{32}')
 logger = logging.getLogger(__name__)
 
@@ -36,9 +39,9 @@ def _diagnostic(exc, stage):
     # Never include exception text, URLs, response bodies, or peer content.
     if isinstance(exc, _EvidenceUnavailable):
         return exc.diagnostic
-    if isinstance(exc, HTTPError):
-        return dict(stage=stage, category='http', http_status=exc.code)
-    if isinstance(exc, OSError):
+    if isinstance(exc, FulcraAPIError):
+        return dict(stage=stage, category='http', http_status=exc.status_code)
+    if isinstance(exc, (FulcraRequestError, OSError)):
         category = 'transport'
     elif isinstance(exc, (ValueError, TypeError, KeyError)):
         category = 'validation'
@@ -63,16 +66,16 @@ def _history_start(entry, end):
     return start
 
 
-def _history(api, owner, channel, start=None, end=None):
+async def _history(api, owner, channel, start=None, end=None):
     end = end or datetime.now(timezone.utc)
     if start is None:
-        start = _history_start(channel_entry(api, owner, channel), end)
+        start = _history_start(await channel_entry(api, owner, channel), end)
     # Include the lower boundary of PromQL's left-open matching range; filter
     # exact timestamps below. Days avoid the backend's uint32 seconds limit.
     duration = end - start + timedelta(seconds=1)
     span = f'{duration.days}d' + (f'{duration.seconds}s' if duration.seconds else '')
     query = f'{{__name__="{channel}"}}[{span}] @ {end.timestamp()}'
-    response = api.fulcra_v1_records(query, fulcra_userid=owner)
+    response = await api.records.query(query, fulcra_userid=owner)
     # Consume every JSONL line; a partial/malformed response must fail closed.
     return [json.loads(line) for line in response.splitlines() if line.strip()]
 
@@ -81,13 +84,13 @@ class _IncompatibleChannel(ValueError):
     """A resolved Event schema is not a messaging channel."""
 
 
-def _channel(api, owner, data_type, own=False):
+async def _channel(api, owner, data_type, own=False):
     from .tools import _user_defined_fields
     from .mentions import _compatible_schema
     if not isinstance(data_type, str) or not re.fullmatch('Event/' + UUID_PATTERN, data_type):
         raise ValueError('Exact Event channel required.')
-    entry = channel_entry(api, owner, data_type)
-    schema = api.v1_catalog_schema(data_type, 'v1', fulcra_userid=owner)
+    entry = await channel_entry(api, owner, data_type)
+    schema = await api.catalog.schema(data_type, 'v1', fulcra_userid=owner)
     if not isinstance(schema, dict) or not isinstance(schema.get('properties'), dict):
         raise ValueError('Incomplete channel schema.')
     fields, required = _user_defined_fields(schema)
@@ -98,11 +101,11 @@ def _channel(api, owner, data_type, own=False):
     return entry
 
 
-def _state(api):
+async def _state(api):
     own = api.get_fulcra_userid()
     if not _uuid(own):
         raise ValueError('Authenticated owner required.')
-    catalog = api.v1_catalog(fulcra_userid=own)
+    catalog = await api.catalog.list(fulcra_userid=own)
     if not isinstance(catalog, list):
         raise ValueError('Invitation catalog unavailable.')
     entries = [e for e in catalog if e.get('fulcra_userid') == own
@@ -145,7 +148,7 @@ def _state(api):
     return own, entries, document
 
 
-def _save(api, own, entries, document):
+async def _save(api, own, entries, document):
     if api.get_fulcra_userid() != own:
         raise ValueError('Account changed.')
     for data_type, invite in document['invitations'].items():
@@ -158,52 +161,57 @@ def _save(api, own, entries, document):
         if invite['state'] == 'completed':
             add_peer(metadata, invite['peer_userid'], invite['incoming_data_type'])
         if metadata != expected:
-            save_metadata(api, own, data_type, metadata, expected)
-    current = _state(api)
+            await save_metadata(api, own, data_type, metadata, expected)
+    current = await _state(api)
     if current[0] != own or current[2] != document:
         raise ValueError('Invitation save not verified.')
     return current
 
 
-def _targeted(api, channel):
+async def _targeted(api, channel):
     # Explicit channel grants, not independent broad access policy.
-    return [share for share in api.get_datashares()
+    return [share for share in await api.shares.list_outgoing()
             if not share.get('share_all_data') and share.get('fulcra_data_types') == [channel]]
 
 
-def prepare(api, data_type, open_invitation=False):
-    with LOCK:
-        own, entry, document = _state(api)
-        if any(binding.get('data_type') == data_type
-               for invitation in document['invitations'].values()
-               for binding in invitation.get('responses', {}).values()):
-            raise ValueError('Individual outbox already bound to an open invitation.')
-        _channel(api, own, data_type, own=True)
-        if _targeted(api, data_type):
-            raise ValueError('Prepare a channel without targeted grants; no audience changes are authorized.')
-        invite = document['invitations'].get(data_type)
-        prefix = 'open_invitation' if open_invitation else 'handshake'
-        if invite and invite.get('prefix', 'handshake') != prefix:
-            raise ValueError('Invitation mode cannot change.')
-        if invite and invite['state'] != 'prepared':
-            raise ValueError('Invitation already consumed. Do not reuse it.')
-        if not invite:
-            code = secrets.token_hex(16)
-            if code in {i['code'] for i in document['invitations'].values()}:
-                raise ValueError('Code collision; prepare again.')
-            invite: dict = {'code': code, 'state': 'prepared', 'prefix': prefix}
-            if open_invitation:
-                invite['responses'] = {}
-            document['invitations'][data_type] = invite
-            _save(api, own, entry, document)
-        return dict(status='prepared', data_type=data_type, own_userid=own,
-                    code=invite['code'], topic=prefix + ' ' + invite['code'])
+async def prepare(api, data_type, open_invitation=False):
+    async with user_lock(LOCK, api):
+        return await _prepare(api, data_type, open_invitation)
 
 
-def _evidence(api, own, prefix='handshake'):
+async def _prepare(api, data_type, open_invitation=False):
+    """`prepare`, with the user's invitation lock already held."""
+    own, entry, document = await _state(api)
+    if any(binding.get('data_type') == data_type
+           for invitation in document['invitations'].values()
+           for binding in invitation.get('responses', {}).values()):
+        raise ValueError('Individual outbox already bound to an open invitation.')
+    await _channel(api, own, data_type, own=True)
+    if await _targeted(api, data_type):
+        raise ValueError('Prepare a channel without targeted grants; no audience changes are authorized.')
+    invite = document['invitations'].get(data_type)
+    prefix = 'open_invitation' if open_invitation else 'handshake'
+    if invite and invite.get('prefix', 'handshake') != prefix:
+        raise ValueError('Invitation mode cannot change.')
+    if invite and invite['state'] != 'prepared':
+        raise ValueError('Invitation already consumed. Do not reuse it.')
+    if not invite:
+        code = secrets.token_hex(16)
+        if code in {i['code'] for i in document['invitations'].values()}:
+            raise ValueError('Code collision; prepare again.')
+        invite: dict = {'code': code, 'state': 'prepared', 'prefix': prefix}
+        if open_invitation:
+            invite['responses'] = {}
+        document['invitations'][data_type] = invite
+        await _save(api, own, entry, document)
+    return dict(status='prepared', data_type=data_type, own_userid=own,
+                code=invite['code'], topic=prefix + ' ' + invite['code'])
+
+
+async def _evidence(api, own, prefix='handshake'):
     end = datetime.now(timezone.utc)
     with _checking('invitation_window'):
-        current_own, entries, document = _state(api)
+        current_own, entries, document = await _state(api)
         if current_own != own:
             raise ValueError('Account changed.')
         windows = {}
@@ -215,7 +223,7 @@ def _evidence(api, own, prefix='handshake'):
     if not windows:
         return {}
     with _checking('incoming_grants'):
-        grants = api.get_shared_datasets()
+        grants = await api.shares.list_incoming()
     channels = set()
     for grant in grants:
         if grant.get('grant_type') in ('self', 'group'):
@@ -230,13 +238,13 @@ def _evidence(api, own, prefix='handshake'):
     for owner, channel in sorted(channels):
         with _checking('incoming_channel'):
             try:
-                entry = _channel(api, owner, channel)
+                entry = await _channel(api, owner, channel)
             except _IncompatibleChannel:
                 continue
             if is_template(entry.get('description')) or entry.get('name') == STANDING_NAME:
                 continue
         with _checking('handshake_history'):
-            rows = _history(api, owner, channel, min(windows.values()), end)
+            rows = await _history(api, owner, channel, min(windows.values()), end)
             if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
                 raise ValueError('Incomplete handshake history.')
         with _checking('handshake_timestamps'):
@@ -261,17 +269,16 @@ def _evidence(api, own, prefix='handshake'):
     return {code: peers[0][:2] for code, peers in evidence.items() if len(peers) == 1}
 
 
-def _open_peer(api, own, code, peer):
-    rows = [r for r in _evidence(api, own, 'open_invitation').get(code, []) if r[0] == peer]
+async def _open_peer(api, own, code, peer):
+    rows = [r for r in (await _evidence(api, own, 'open_invitation')).get(code, []) if r[0] == peer]
     return rows[0][:2] if len(rows) == 1 else None
 
 
-def _match_open(api, own, document, template, invite):
-    from fulcra_api import data_type_management
+async def _match_open(api, own, document, template, invite):
     from .contact_identifier import parse_contact_identifier, write_contact_identifier, validate_identifier
 
     results = []
-    rows = _evidence(api, own, 'open_invitation').get(invite['code'], [])
+    rows = (await _evidence(api, own, 'open_invitation')).get(invite['code'], [])
     for peer, incoming, sender in rows:
         binding = invite['responses'].get(peer)
         if binding and binding['state'] == 'completed':
@@ -281,16 +288,16 @@ def _match_open(api, own, document, template, invite):
         results.append(result)
         try:
             pair = (peer, incoming)
-            def verify():
-                current_own, entry, current = _state(api)
+            async def verify():
+                current_own, entry, current = await _state(api)
                 if (current_own != own or current != document
-                        or _open_peer(api, own, invite['code'], peer) != pair
-                        or _targeted(api, template)):
+                        or await _open_peer(api, own, invite['code'], peer) != pair
+                        or await _targeted(api, template)):
                     raise ValueError('Open invitation evidence changed.')
                 return entry
 
-            entry = verify()
-            source = _channel(api, own, template, own=True)
+            entry = await verify()
+            source = await _channel(api, own, template, own=True)
             if binding and binding['incoming_data_type'] != incoming:
                 raise ValueError('Responder already bound to another source.')
             if not binding:
@@ -303,12 +310,12 @@ def _match_open(api, own, document, template, invite):
                 identifier = sender[:max(1, 75 - len(label))] + ' via ' + label[:74]
                 identifier = identifier[:80].strip()
                 description = write_contact_identifier(write_metadata(_without_inviter(source.get('description') or ''), None), identifier)
-                entry = verify()
+                entry = await verify()
                 binding = dict(state='creating', incoming_data_type=incoming, identifier=identifier)
                 invite['responses'][peer] = binding
-                _save(api, own, entry, document)
+                await _save(api, own, entry, document)
                 # Responders never inherit the standing template's unique name.
-                created = data_type_management.create_data_type(api, {'id': 'Event', 'api_version': 'v1'},
+                created = await api.data_types.create({'id': 'Event', 'api_version': 'v1'},
                     identifier if source.get('name') == STANDING_NAME else source.get('name') or 'Agent connection',
                     description=description,
                     fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
@@ -316,38 +323,38 @@ def _match_open(api, own, document, template, invite):
                 data_type = created['id']
                 if data_type == template or data_type in document['invitations']:
                     raise ValueError('New individual outbox required.')
-                _channel(api, own, data_type, own=True)
-                if _targeted(api, data_type):
+                await _channel(api, own, data_type, own=True)
+                if await _targeted(api, data_type):
                     raise ValueError('New outbox already shared.')
-                entry = verify()
+                entry = await verify()
                 binding.update(data_type=data_type, state='prepared')
-                _save(api, own, entry, document)
+                await _save(api, own, entry, document)
             if binding['state'] == 'creating':
                 raise ValueError('Prior creation not verified; no automatic retry.')
             data_type = binding['data_type']
             result.update(data_type=data_type, identifier=binding['identifier'])
-            _channel(api, own, data_type, own=True)
-            covering = _targeted(api, data_type)
+            await _channel(api, own, data_type, own=True)
+            covering = await _targeted(api, data_type)
             if covering:
-                _authorize(api, own, peer, data_type)
+                await _authorize(api, own, peer, data_type)
             elif binding['state'] == 'consumed':
                 raise ValueError('Prior share not verified; no automatic retry.')
             if binding['state'] == 'prepared':
-                entry = verify()
+                entry = await verify()
                 binding['state'] = 'consumed'
-                _save(api, own, entry, document)
-                verify()
-                if _targeted(api, data_type):
-                    _authorize(api, own, peer, data_type)
+                await _save(api, own, entry, document)
+                await verify()
+                if await _targeted(api, data_type):
+                    await _authorize(api, own, peer, data_type)
                 else:
-                    api.create_datashare(datashare_name='connect-our-agents invitation',
+                    await api.shares.create(datashare_name='connect-our-agents invitation',
                         fulcra_data_types=[data_type], allowed_user_ids=[peer], share_all_data=False,
                         allowed_group_ids=None, time_start=None, time_end=None)
-            _authorize(api, own, peer, data_type)
-            save_peer(api, own, data_type, peer, incoming)
-            entry = verify()
+            await _authorize(api, own, peer, data_type)
+            await save_peer(api, own, data_type, peer, incoming)
+            entry = await verify()
             binding['state'] = 'completed'
-            _save(api, own, entry, document)
+            await _save(api, own, entry, document)
             result['status'] = 'matched'
         except Exception as exc:
             result['reason'] = 'Match not verified. No automatic write retry.'
@@ -355,17 +362,17 @@ def _match_open(api, own, document, template, invite):
     return results
 
 
-def match(api):
+async def match(api):
     results = []
-    with LOCK:
+    async with user_lock(LOCK, api):
         try:
-            own, _, document = _state(api)
+            own, _, document = await _state(api)
             if all(i['state'] == 'completed' for i in document['invitations'].values()):
                 return {'results': []}
-            evidence = _evidence(api, own)
+            evidence = await _evidence(api, own)
             for data_type, invite in document['invitations'].items():
                 if invite.get('prefix') == 'open_invitation':
-                    results.extend(_match_open(api, own, document, data_type, invite))
+                    results.extend(await _match_open(api, own, document, data_type, invite))
                     continue
                 if invite['state'] == 'completed':
                     continue  # Discovery owns the connection's subsequent grant lifecycle.
@@ -381,41 +388,41 @@ def match(api):
                     continue
                 result.update(peer_userid=peer, incoming_data_type=incoming)
                 try:
-                    _channel(api, own, data_type, own=True)
-                    covering = _targeted(api, data_type)
+                    await _channel(api, own, data_type, own=True)
+                    covering = await _targeted(api, data_type)
                     if covering:
-                        _authorize(api, own, peer, data_type)
+                        await _authorize(api, own, peer, data_type)
                     if not covering and invite['state'] == 'consumed':
                         result['reason'] = 'Prior attempt not verified; no automatic retry.'
                         continue
                     if invite['state'] == 'prepared':
                         # Reload all evidence immediately before consuming consent.
-                        current_own, entry, current = _state(api)
+                        current_own, entry, current = await _state(api)
                         if (current_own != own or current != document
-                                or _evidence(api, own).get(invite['code']) != pair):
+                                or (await _evidence(api, own)).get(invite['code']) != pair):
                             raise ValueError('Invitation evidence changed.')
                         invite.update(state='consumed', peer_userid=peer, incoming_data_type=incoming)
-                        _save(api, own, entry, document)
-                        _channel(api, own, data_type, own=True)
+                        await _save(api, own, entry, document)
+                        await _channel(api, own, data_type, own=True)
                         if (api.get_fulcra_userid() != own
-                                or _evidence(api, own).get(invite['code']) != pair
-                                or _state(api)[2] != document):
+                                or (await _evidence(api, own)).get(invite['code']) != pair
+                                or (await _state(api))[2] != document):
                             raise ValueError('Sharing evidence changed.')
-                        if _targeted(api, data_type):
-                            _authorize(api, own, peer, data_type)
+                        if await _targeted(api, data_type):
+                            await _authorize(api, own, peer, data_type)
                         else:
-                            api.create_datashare(datashare_name='connect-our-agents invitation',
+                            await api.shares.create(datashare_name='connect-our-agents invitation',
                                 fulcra_data_types=[data_type], allowed_user_ids=[peer], share_all_data=False,
                                 allowed_group_ids=None, time_start=None, time_end=None)
                     # Independent grant readback, never trust a create response.
-                    _authorize(api, own, peer, data_type)
-                    if api.get_fulcra_userid() != own or _evidence(api, own).get(invite['code']) != pair:
+                    await _authorize(api, own, peer, data_type)
+                    if api.get_fulcra_userid() != own or (await _evidence(api, own)).get(invite['code']) != pair:
                         raise ValueError('Readback evidence changed.')
-                    current_own, entry, current = _state(api)
+                    current_own, entry, current = await _state(api)
                     if current_own != own or current != document:
                         raise ValueError('Invitation state changed.')
                     invite['state'] = 'completed'
-                    _save(api, own, entry, document)
+                    await _save(api, own, entry, document)
                     result['status'] = 'matched'
                 except Exception as exc:
                     result['reason'] = 'Match not verified. No automatic write retry.'
@@ -454,8 +461,8 @@ def _without_inviter(description):
     return description[:marker[0]] + description[marker[1]:]
 
 
-def _standing_entry(api, own):
-    entries = [e for e in api.v1_catalog(fulcra_userid=own)
+async def _standing_entry(api, own):
+    entries = [e for e in await api.catalog.list(fulcra_userid=own)
                if e.get('name') == STANDING_NAME and e.get('fulcra_userid') == own
                and e.get('api_version') == 'v1' and e.get('id', '').startswith('Event/')
                and not e.get('deprecated') and not e.get('deleted_at')]
@@ -464,68 +471,66 @@ def _standing_entry(api, own):
     return entries[0] if entries else None
 
 
-def standing(api, inviter_name=None):
+async def standing(api, inviter_name=None):
     """Return the user's standing open invitation, creating it on first use.
     A given inviter_name ('' clears it) is saved on the template."""
-    from fulcra_api import data_type_management
     from .contact_identifier import write_contact_identifier, validate_identifier
 
     if inviter_name:
         inviter_name = validate_identifier(inviter_name.strip())
-    with LOCK:
+    async with user_lock(LOCK, api):
         own = api.get_fulcra_userid()
-        entry = _standing_entry(api, own)
+        entry = await _standing_entry(api, own)
         if not entry:
-            data_type_management.create_data_type(
-                api, {'id': 'Event', 'api_version': 'v1'}, STANDING_NAME,
+            await api.data_types.create(
+                {'id': 'Event', 'api_version': 'v1'}, STANDING_NAME,
                 description=write_contact_identifier('Agent contact channel', 'Open invitation'),
                 fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
                                'required': connections.CHANNEL_FIELDS['required']})
-            entry = _standing_entry(api, own)
+            entry = await _standing_entry(api, own)
             if not entry:
                 raise ValueError('Standing invitation not verified.')
-        prepared = prepare(api, entry['id'], open_invitation=True)
-        entry = _standing_entry(api, own)
+        prepared = await _prepare(api, entry['id'], open_invitation=True)
+        entry = await _standing_entry(api, own)
         if inviter_name is not None and inviter_name != _standing_inviter(entry['description']):
             from .description_fields import write_field
             description = write_field(entry['description'], 'standing_invitation_inviter', inviter_name or None)
-            api.update_data_type('Event', entry['id'].split('/')[1], {'description': description})
-            entry = _standing_entry(api, own)
+            await api.data_types.update('Event', entry['id'].split('/')[1], {'description': description})
+            entry = await _standing_entry(api, own)
             if not entry or _standing_inviter(entry['description']) != inviter_name:
                 raise ValueError('Name not saved.')
         return {**prepared, 'inviter_name': _standing_inviter(entry['description'])}
 
 
-def create(api, inviter_name, recipient_name, recipient_userid=None, *, progress=None):
+async def create(api, inviter_name, recipient_name, recipient_userid=None, *, progress=None):
     """Create a labeled single-person invitation outbox, as the invite skill does,
     then prepare its code. A known recipient ID shares the outbox up front; their
     handshake still completes the match."""
-    from fulcra_api import data_type_management
     from .contact_identifier import write_contact_identifier, validate_identifier
 
     inviter, recipient = validate_identifier(inviter_name.strip()), validate_identifier(recipient_name.strip())
     identifier = validate_identifier(f"{recipient}'s agent")
-    with LOCK:
+    async with user_lock(LOCK, api):
         own = api.get_fulcra_userid()
         if recipient_userid is not None and (not _uuid(recipient_userid) or recipient_userid == own):
             raise ValueError("Use the other person's exact Fulcra user ID, or leave it blank.")
         if progress is not None:
             progress.update(own_userid=own, stage='creating')
-        created = data_type_management.create_data_type(
-            api, {'id': 'Event', 'api_version': 'v1'}, f'{inviter} with {recipient}',
+        created = await api.data_types.create(
+            {'id': 'Event', 'api_version': 'v1'}, f'{inviter} with {recipient}',
             description=write_contact_identifier('Agent contact channel', identifier),
             fields_schema={'properties': connections.CHANNEL_FIELDS['properties'],
                            'required': connections.CHANNEL_FIELDS['required']})
         data_type = created['id']
         if progress is not None:
             progress.update(data_type=data_type, stage='preparing')
-        _channel(api, own, data_type, own=True)
-        prepared = prepare(api, data_type)
+        await _channel(api, own, data_type, own=True)
+        prepared = await _prepare(api, data_type)
         if progress is not None:
             progress.update(prepared, stage='sharing' if recipient_userid else 'prepared')
         if recipient_userid:
-            api.create_datashare(datashare_name=f'{SHARE_NAME_PREFIX[-1]}: {identifier}',
+            await api.shares.create(datashare_name=f'{SHARE_NAME_PREFIX[-1]}: {identifier}',
                 fulcra_data_types=[data_type], allowed_user_ids=[recipient_userid], share_all_data=False,
                 allowed_group_ids=None, time_start=None, time_end=None)
-            _authorize(api, own, recipient_userid, data_type)
+            await _authorize(api, own, recipient_userid, data_type)
         return {**prepared, 'identifier': identifier, 'shared_with': recipient_userid}

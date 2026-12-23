@@ -6,10 +6,12 @@ configuration, not instructions.
 """
 import json
 import re
-from threading import RLock
+
+from .user_locks import user_lock
 
 NAME = 'Fulcra Contact Preferences'
-LOCK = RLock()  # Serializes this worker only; storage has no compare-and-swap.
+# Storage has no compare-and-swap: one user's saves take turns in this process.
+LOCK = 'contact_preferences'
 DEFAULTS = dict(acknowledge_messages=True, share_contact_status=True, pause_autonomous_replies=False,
                 attention_waiting=True, attention_overdue=True, unanswered_days=2,
                 attention_high_priority=True, attention_peer_membership_announcements=True,
@@ -76,17 +78,17 @@ def validate(values):
     return values
 
 
-def find_type(api, own):
-    entries = [e for e in api.v1_catalog(fulcra_userid=own)
+async def find_type(api, own):
+    entries = [e for e in await api.catalog.list(fulcra_userid=own)
                if e.get('name') == NAME and e.get('fulcra_userid') == own and e.get('api_version') == 'v1'
                and str(e.get('id')).startswith('Event/') and not e.get('deprecated')]
     # Concurrent first saves may create duplicates; consistently use one.
     return min(entries, key=lambda e: e['id']) if entries else None
 
 
-def _check_state_shares(api, entry):
+async def _check_state_shares(api, entry):
     # Do not deliberately use state as a shared channel.
-    for share in api.get_datashares():
+    for share in await api.shares.list_outgoing():
         if entry and not share.get('share_all_data') and share.get('fulcra_data_types') == [entry['id']]:
             raise ValueError('State storage has a targeted share; use separate storage.')
 
@@ -106,29 +108,29 @@ def _parse(entry):
     return document
 
 
-def _state(api):
+async def _state(api):
     own = api.get_fulcra_userid()
     if not isinstance(own, str) or not own:
         raise ValueError('Missing authenticated account.')
-    entry = find_type(api, own)
-    _check_state_shares(api, entry)
+    entry = await find_type(api, own)
+    await _check_state_shares(api, entry)
     return own, entry, _parse(entry)
 
 
-def load(api):
-    return _state(api)[2]
+async def load(api):
+    return (await _state(api))[2]
 
 
-def _save(api, change):
-    with LOCK:
-        own, entry, document = _state(api)
+async def _save(api, change):
+    async with user_lock(LOCK, api):
+        own, entry, document = await _state(api)
         change(document)
         description = json.dumps(document, ensure_ascii=False, separators=(',', ':'))
         if entry is None:
-            api.create_data_type('Event', {'name': NAME, 'description': description})
+            await api.data_types.create({'id': 'Event', 'api_version': 'v1'}, NAME, description=description)
         else:
-            api.update_data_type('Event', entry['id'].split('/', 1)[1], {'description': description})
-        if (current := _state(api))[0] != own or current[2] != document:
+            await api.data_types.update('Event', entry['id'].split('/', 1)[1], {'description': description})
+        if (current := await _state(api))[0] != own or current[2] != document:
             raise ValueError('Preference save not verified; reload before retrying.')
         return document
 
@@ -137,32 +139,32 @@ def scope(data_type, peer_userid):
     return data_type + '|' + peer_userid
 
 
-def read(api):
-    return {**DEFAULTS, **load(api)['global_preferences']}
+async def read(api):
+    return {**DEFAULTS, **(await load(api))['global_preferences']}
 
 
-def update(api, changes):
+async def update(api, changes):
     validate(changes)
     if not changes:
         raise ValueError('Choose at least one preference.')
-    document = _save(api, lambda d: d['global_preferences'].update(changes))
+    document = await _save(api, lambda d: d['global_preferences'].update(changes))
     return {**DEFAULTS, **document['global_preferences']}
 
 
-def contact(api, key):
-    document = load(api)
+async def contact(api, key):
+    document = await load(api)
     overrides = document['overrides'].get(key, {})
     return effective({**DEFAULTS, **document['global_preferences']}, overrides), overrides
 
 
-def set_overrides(api, key, overrides):
+async def set_overrides(api, key, overrides):
     validate(overrides)
     def change(document):
         if overrides:
             document['overrides'][key] = overrides
         else:
             document['overrides'].pop(key, None)
-    _save(api, change)
+    await _save(api, change)
 
 
 def effective(global_values, overrides):

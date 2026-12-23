@@ -745,17 +745,15 @@ server = [
 [[package]]
 name = "fulcra-api"
 version = "0.1.62"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/fulcradynamics/fulcra-api-python?rev=83984acb9e08ac0be0820a7f55ad939fba3a3365#83984acb9e08ac0be0820a7f55ad939fba3a3365" }
 dependencies = [
     { name = "click" },
     { name = "click-option-group" },
     { name = "dateparser" },
+    { name = "httpx" },
     { name = "jsonschema" },
     { name = "puremagic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d4/8a/013d095a9a62061f6da946761c2445c82735c09185cb2a0946df6e3ae6ed/fulcra_api-0.1.62.tar.gz", hash = "sha256:467239d2f2c7990b8aa185a20e8e2d45a1641cf2a2d1dd67bc2c7b17ea1814a5", size = 90787, upload-time = "2026-12-07T20:15:48.98Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/1e/8df738e19bab61397e5dd7367aea4aa04d77fdc93be9a356766703aaa94c/fulcra_api-0.1.62-py3-none-any.whl", hash = "sha256:67f156baa0397ecb2afdf8762e80ea41eb882df035ddb9f7aeb5057efd86bb9c", size = 100833, upload-time = "2026-12-07T20:15:47.53Z" },
+    { name = "typing-extensions" },
 ]
 
 [[package]]
@@ -794,7 +792,7 @@ http = [
 requires-dist = [
     { name = "cryptography", specifier = ">=44" },
     { name = "fastmcp", specifier = ">=4.2.2,<5" },
-    { name = "fulcra-api", specifier = ">=0.1.61" },
+    { name = "fulcra-api", git = "https://github.com/fulcradynamics/fulcra-api-python?rev=83984acb9e08ac0be0820a7f55ad939fba3a3365" },
     { name = "google-cloud-storage", specifier = ">=2.18" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3,<3" },
