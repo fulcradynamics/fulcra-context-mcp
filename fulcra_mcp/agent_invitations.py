@@ -98,6 +98,34 @@ def _channel(api, owner, data_type, own=False):
     return entry
 
 
+def _check(channel, invite, outboxes):
+    if (not re.fullmatch('Event/' + UUID_PATTERN, channel) or not isinstance(invite, dict)
+            or not isinstance(invite.get('code'), str) or not CODE.fullmatch(invite['code'])
+            or invite.get('state') not in ('prepared', 'consumed', 'completed')):
+        raise ValueError('Invalid invitation.')
+    if invite['state'] != 'prepared' and (not _uuid(invite.get('peer_userid'))
+            or not re.fullmatch('Event/' + UUID_PATTERN, invite.get('incoming_data_type', ''))):
+        raise ValueError('Invalid invitation binding.')
+    prefix = invite.get('prefix', 'handshake')
+    if prefix not in ('handshake', 'open_invitation'):
+        raise ValueError('Invalid invitation prefix.')
+    if prefix == 'open_invitation':
+        if invite['state'] != 'prepared' or not isinstance(invite.get('responses'), dict):
+            raise ValueError('Invalid open invitation.')
+        bound = set()
+        for peer, binding in invite['responses'].items():
+            if (not _uuid(peer) or not isinstance(binding, dict)
+                    or binding.get('state') not in ('creating', 'prepared', 'consumed', 'completed')
+                    or not re.fullmatch('Event/' + UUID_PATTERN, binding.get('incoming_data_type', ''))):
+                raise ValueError('Invalid open invitation binding.')
+            if binding['state'] != 'creating':
+                outbox = binding.get('data_type', '')
+                if not re.fullmatch('Event/' + UUID_PATTERN, outbox) or outbox in outboxes | bound:
+                    raise ValueError('Invalid individual outbox.')
+                bound.add(outbox)
+        outboxes |= bound
+
+
 def _state(api):
     own = api.get_fulcra_userid()
     if not _uuid(own):
@@ -108,38 +136,26 @@ def _state(api):
     entries = [e for e in catalog if e.get('fulcra_userid') == own
                and e.get('api_version') == 'v1' and e.get('id', '').startswith('Event/')
                and not e.get('deprecated') and not e.get('deleted_at')]
-    document = {'version': 1, 'invitations': {}}
+    saved = {}
     for entry in entries:
-        metadata = parse_metadata(entry.get('description'))
+        try:
+            metadata = parse_metadata(entry.get('description'))
+        except ValueError as exc:
+            logger.warning('Skipping channel %s with malformed metadata: %s', entry['id'], exc)
+            continue
         if 'invitation' in metadata:
-            document['invitations'][entry['id']] = metadata['invitation']
-    codes = []
-    outboxes = set(document['invitations'])
-    for channel, invite in document['invitations'].items():
-        if (not re.fullmatch('Event/' + UUID_PATTERN, channel) or not isinstance(invite, dict)
-                or not isinstance(invite.get('code'), str) or not CODE.fullmatch(invite['code'])
-                or invite.get('state') not in ('prepared', 'consumed', 'completed')):
-            raise ValueError('Invalid invitation.')
-        if invite['state'] != 'prepared' and (not _uuid(invite.get('peer_userid'))
-                or not re.fullmatch('Event/' + UUID_PATTERN, invite.get('incoming_data_type', ''))):
-            raise ValueError('Invalid invitation binding.')
-        prefix = invite.get('prefix', 'handshake')
-        if prefix not in ('handshake', 'open_invitation'):
-            raise ValueError('Invalid invitation prefix.')
-        if prefix == 'open_invitation':
-            if invite['state'] != 'prepared' or not isinstance(invite.get('responses'), dict):
-                raise ValueError('Invalid open invitation.')
-            for peer, binding in invite['responses'].items():
-                if (not _uuid(peer) or not isinstance(binding, dict)
-                        or binding.get('state') not in ('creating', 'prepared', 'consumed', 'completed')
-                        or not re.fullmatch('Event/' + UUID_PATTERN, binding.get('incoming_data_type', ''))):
-                    raise ValueError('Invalid open invitation binding.')
-                if binding['state'] != 'creating':
-                    outbox = binding.get('data_type', '')
-                    if not re.fullmatch('Event/' + UUID_PATTERN, outbox) or outbox in outboxes:
-                        raise ValueError('Invalid individual outbox.')
-                    outboxes.add(outbox)
-        codes.append(invite['code'])
+            saved[entry['id']] = metadata['invitation']
+    # One malformed invitation must not block the account's other invitations.
+    document = {'version': 1, 'invitations': {}}
+    outboxes = set(saved)
+    for channel, invite in saved.items():
+        try:
+            _check(channel, invite, outboxes)
+        except ValueError as exc:
+            logger.warning('Skipping malformed invitation on %s: %s', channel, exc)
+            continue
+        document['invitations'][channel] = invite
+    codes = [invite['code'] for invite in document['invitations'].values()]
     if len(set(codes)) != len(codes):
         raise ValueError('Duplicate invitation codes.')
     return own, entries, document
@@ -178,10 +194,12 @@ def prepare(api, data_type, open_invitation=False):
                for invitation in document['invitations'].values()
                for binding in invitation.get('responses', {}).values()):
             raise ValueError('Individual outbox already bound to an open invitation.')
-        _channel(api, own, data_type, own=True)
+        target = _channel(api, own, data_type, own=True)
         if _targeted(api, data_type):
             raise ValueError('Prepare a channel without targeted grants; no audience changes are authorized.')
         invite = document['invitations'].get(data_type)
+        if not invite and 'invitation' in parse_metadata(target.get('description')):
+            raise ValueError('Saved invitation is malformed; repair it rather than replace it.')
         prefix = 'open_invitation' if open_invitation else 'handshake'
         if invite and invite.get('prefix', 'handshake') != prefix:
             raise ValueError('Invitation mode cannot change.')
