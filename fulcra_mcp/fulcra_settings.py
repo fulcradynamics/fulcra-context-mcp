@@ -4,7 +4,6 @@ import json
 import re
 from datetime import datetime, timezone
 
-import anyio.to_thread
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
@@ -25,14 +24,14 @@ SETTINGS_OUTPUT = {
 }
 
 
-def check_status(configuration_id: str | None = None) -> dict:
+async def check_status(configuration_id: str | None = None) -> dict:
     """Never cache account state or return pending/reported message contents."""
     try:
-        fulcra = tools.get_fulcra_object()
+        fulcra = await tools.get_async_fulcra_object()
         account = fulcra.get_fulcra_userid()
         if not isinstance(account, str) or not account:
             raise ValueError("Missing account")
-        listing = fulcra.files.list(STATE_ROOT.rstrip("/"))
+        listing = await fulcra.files.list(STATE_ROOT.rstrip("/"))
         records = {f["name"][:-3]: f for f in listing["files"]
                    if f["name"].endswith(".md")}
         if not records:
@@ -47,8 +46,8 @@ def check_status(configuration_id: str | None = None) -> dict:
         if not isinstance(configuration_id, str) or configuration_id not in records:
             raise ValueError("Configuration unavailable")
         record = records[configuration_id]
-        with fulcra.files.download(record["id"]) as response:
-            data = response.read(1_000_001)
+        async with await fulcra.files.download(record["id"]) as f:
+            data = await f.aread(1_000_001)
         if len(data) > 1_000_000:
             raise ValueError("State exceeds status reader limit")
         blocks = re.findall(r"^```json\s*\n(.*?)^```\s*$", data.decode("utf-8"), re.M | re.S)
@@ -91,8 +90,7 @@ async def get_fulcra_settings() -> dict:
         values = await policy.read(await tools.get_async_fulcra_object())
     except Exception:
         raise ToolError("Contact preferences unavailable; do not assume defaults.") from None
-    # It reads a file with the sync client: in a worker thread, until files are async.
-    status = await anyio.to_thread.run_sync(check_status)
+    status = await check_status()
     label = ("Multiple configurations — ask in chat to choose one"
              if status["status"] == "choose_configuration" else status["label"])
     schema = {**policy.SCHEMA, 'notifications': {
@@ -167,6 +165,6 @@ async def set_contact_preferences(data_type: str, peer_userid: str, overrides: d
 
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations=READ_ONLY)
-def get_message_check_status(configuration_id: str | None = None) -> dict:
+async def get_message_check_status(configuration_id: str | None = None) -> dict:
     """Read a selected owned check configuration; omit the ID to discover choices."""
-    return check_status(configuration_id)
+    return await check_status(configuration_id)

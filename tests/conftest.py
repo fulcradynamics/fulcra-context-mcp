@@ -180,10 +180,41 @@ class AsyncView:
         if isinstance(attr, operation) or inspect.iscoroutinefunction(attr):
             async def call(*args, **kwargs):
                 result = target(*args, **kwargs)
-                return await result if inspect.isawaitable(result) else result
+                result = await result if inspect.isawaitable(result) else result
+                if name == "download" and not hasattr(result, "aread"):
+                    result = AsyncDownload(result)
+                return result
 
             return call
         return target
+
+
+class AsyncDownload:
+    """A sync fake download (e.g. ``io.BytesIO``) read as ``AsyncFulcraAPI``
+    reads a ``FileDownload``: ``aread(n)`` is ``read(n)``, so a test sees the
+    same sizes asked for, and closing closes the fake."""
+
+    def __init__(self, sync):
+        self.sync = sync
+
+    def __getattr__(self, name):  # headers, closed, a test's own attributes
+        return getattr(self.sync, name)
+
+    async def aread(self, size=-1):
+        return self.sync.read(size)
+
+    async def aiter_bytes(self):
+        while chunk := self.sync.read(1024 * 1024):
+            yield chunk
+
+    async def aclose(self):
+        self.sync.close()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        await self.aclose()
 
 
 @pytest.fixture

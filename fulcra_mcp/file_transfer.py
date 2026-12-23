@@ -50,7 +50,7 @@ from fastmcp.utilities.mime import UI_MIME_TYPE
 from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError, FulcraTimeoutError
 
 from . import tools, ui_versions
-from .credentials import current_grant_id, request_grant_id
+from .credentials import request_grant_id
 from .file_manager_ui import FILE_MANAGER_BUNDLES, FILE_MANAGER_HTML, FILE_MANAGER_VERSION
 from .settings import settings
 from .tools import _file_path, _friendly_http_errors, _slim_file, tools_mcp
@@ -302,26 +302,30 @@ def _read_bucket_record(name: str) -> dict | None:
 # ------------------------------------------------------------------ resources
 
 
-def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
-    fulcra = tools.get_fulcra_object()
+async def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
+    fulcra = await tools.get_async_fulcra_object()
     # FastMCP has already percent-decoded the template's path.
     path = _file_path(path)
     try:
-        record = fulcra.files.resolve(path, fulcra_userid=fulcra_userid)[0]
+        record = (await fulcra.files.resolve(path, fulcra_userid=fulcra_userid))[0]
     except Exception:
         if fulcra_userid:
             raise ResourceError(
                 f"User {fulcra_userid} doesn't share a file at {path!r} with this user."
             )
         raise ResourceError(f"No file at {path!r}. list_files shows what's there.")
+    too_large = (
+        f"too large to read in one message (the most is {MAX_RESOURCE_BYTES}). "
+        "read_file with as_link=true gives a link to it."
+    )
     size = record.get("size") or 0
     if size > MAX_RESOURCE_BYTES:
-        raise ResourceError(
-            f"{path} is {size} bytes, too large to read in one message (the most "
-            f"is {MAX_RESOURCE_BYTES}). read_file with as_link=true gives a link to it."
-        )
-    with fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as response:
-        data = response.read()
+        raise ResourceError(f"{path} is {size} bytes, {too_large}")
+    # The record's size can be missing or stale: read no more than the limit.
+    async with await fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as f:
+        data = await f.aread(MAX_RESOURCE_BYTES + 1)
+    if len(data) > MAX_RESOURCE_BYTES:
+        raise ResourceError(f"{path} is {too_large}")
     mime_type = guess_content_type(record.get("name") or path)
     if _is_text_type(mime_type):
         try:
@@ -345,8 +349,8 @@ def _is_text_type(mime_type: str) -> bool:
     name="Fulcra file",
     description="A file in the user's Fulcra account, by its path.",
 )
-def file_resource(path: str) -> list[ResourceContent]:
-    return _read_file(path, None)
+async def file_resource(path: str) -> list[ResourceContent]:
+    return await _read_file(path, None)
 
 
 @tools_mcp.resource(
@@ -354,8 +358,8 @@ def file_resource(path: str) -> list[ResourceContent]:
     name="Shared Fulcra file",
     description="A file another Fulcra user shares with this user.",
 )
-def shared_file_resource(fulcra_userid: str, path: str) -> list[ResourceContent]:
-    return _read_file(path, fulcra_userid)
+async def shared_file_resource(fulcra_userid: str, path: str) -> list[ResourceContent]:
+    return await _read_file(path, fulcra_userid)
 
 
 FILE_MANAGER_PANEL = dict(
@@ -477,13 +481,6 @@ def files_prompt(path: str = "/") -> str:
 
 
 NO_ACCOUNT = "This session isn't connected to a Fulcra account."
-
-
-def _require_grant() -> str:
-    grant_id = current_grant_id()
-    if grant_id is None:
-        raise ToolError(NO_ACCOUNT)
-    return grant_id
 
 
 @tools_mcp.tool(
@@ -659,8 +656,6 @@ async def upload_file_chunk(upload_id: str, offset: int, data: str) -> dict:
         offset: Chunk start, in bytes.
         data: The chunk, base64.
     """
-    # Async, unlike the other tools: it makes no fulcra-api call, only the
-    # chunk's PUT to storage, so no worker thread waits on the network.
     grant_id = await request_grant_id()
     if grant_id is None:
         raise ToolError(NO_ACCOUNT)
@@ -731,7 +726,7 @@ def _unique_local_path(folder: Path, name: str) -> Path:
     return candidate
 
 
-def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None) -> dict:
+async def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None) -> dict:
     """A way for the user to download a file: a link that works for 10 minutes,
     or, from a server running on the user's computer, the file saved there.
     Used by read_file(as_link=True) and the file manager."""
@@ -742,12 +737,12 @@ def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None
         folder = Path.home() / "Downloads"
         folder.mkdir(parents=True, exist_ok=True)
         target = _unique_local_path(folder, name)
-        with (
-            fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as response,
-            target.open("wb") as out,
+        async with (
+            await fulcra.files.download(record["id"], fulcra_userid=fulcra_userid) as f,
+            await anyio.open_file(target, "wb") as out,
         ):
-            while chunk := response.read(1024 * 1024):
-                out.write(chunk)
+            async for chunk in f.aiter_bytes():
+                await out.write(chunk)
         return {
             "saved_to": str(target),
             "name": name,
@@ -755,13 +750,17 @@ def download_link_for(fulcra, record: dict, path: str, fulcra_userid: str | None
             "note": "This server runs on the user's computer, so the file was saved there.",
         }
 
+    grant_id = await request_grant_id()
+    if grant_id is None:
+        raise ToolError(NO_ACCOUNT)
     token = secrets.token_urlsafe(32)
     expires_at = time.time() + DOWNLOAD_LINK_TTL_SECONDS
-    _save_record(
+    await anyio.to_thread.run_sync(
+        _save_record,
         "download_links",
         token,
         {
-            "grant_id": _require_grant(),
+            "grant_id": grant_id,
             "file_id": record["id"],
             "fulcra_userid": fulcra_userid,
             "name": name,

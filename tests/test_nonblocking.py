@@ -44,10 +44,13 @@ ASYNC_TOOLS = {
     "create_agent_invitation", "accept_agent_invitation",
     "prepare_standing_agent_invitation", "match_agent_invitations",
     "get_fulcra_settings", "update_fulcra_settings", "get_contact_preferences",
-    "set_contact_preferences",
+    "set_contact_preferences", "get_message_check_status", "read_file", "write_file",
 }
 # Resource templates that are async def, on the same terms.
-ASYNC_TEMPLATES = {"contacts://threads/id-{peer}"}
+ASYNC_TEMPLATES = {
+    "contacts://threads/id-{peer}", "fulcra://files/{path*}",
+    "fulcra://users/{fulcra_userid}/files/{path*}",
+}
 
 
 @pytest.mark.parametrize("server", LEAF_SERVERS, ids=lambda s: s.name)
@@ -137,40 +140,6 @@ async def test_all_registered_resources_and_templates_are_sync(server):
     assert offenders == []
 
 
-async def test_concurrent_tool_calls_overlap_and_do_not_block_event_loop(fake_fulcra):
-    """Two concurrent blocking FulcraAPI calls must run in parallel worker
-    threads while the asyncio event loop stays responsive."""
-    loop_thread = threading.get_ident()
-    barrier = threading.Barrier(2, timeout=2.0)
-    entered = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    threads_seen = []
-
-    def blocking_listing(*args, **kwargs):
-        threads_seen.append(threading.get_ident())
-        loop.call_soon_threadsafe(entered.set)
-        # Deadlocks if the two calls serialize on the event loop thread.
-        barrier.wait()
-        return []
-
-    fake_fulcra.files.resolve.side_effect = blocking_listing
-
-    async def heartbeat():
-        await asyncio.wait_for(entered.wait(), timeout=2.0)
-        return threading.get_ident()
-
-    async with Client(mcp) as client:
-        r1, r2, hb_thread = await asyncio.gather(
-            client.call_tool("read_file", {"path": "/a.txt"}),
-            client.call_tool("read_file", {"path": "/a.txt"}),
-            heartbeat(),
-        )
-
-    assert hb_thread == loop_thread
-    assert len(threads_seen) == 2
-    assert all(tid != loop_thread for tid in threads_seen)
-    assert len(set(threads_seen)) == 2
-    assert not r1.is_error and not r2.is_error
 
 
 async def test_concurrent_async_tool_calls_overlap_on_the_event_loop(fake_fulcra):
@@ -205,26 +174,6 @@ async def test_concurrent_async_tool_calls_overlap_on_the_event_loop(fake_fulcra
     assert "America/New_York" in r2.content[0].text
 
 
-async def test_get_fulcra_object_runs_off_the_event_loop(monkeypatch):
-    """Credential lookup and up-front token refresh inside get_fulcra_object
-    must also run on the worker thread, not the event loop."""
-    loop_thread = threading.get_ident()
-    seen = []
-
-    fake = MagicMock()
-    fake.files.resolve.return_value = []
-
-    def tracking_get_fulcra():
-        seen.append(threading.get_ident())
-        return fake
-
-    monkeypatch.setattr(tools, "get_fulcra_object", tracking_get_fulcra)
-
-    async with Client(mcp) as client:
-        await client.call_tool("read_file", {"path": "/a.txt"})
-
-    assert len(seen) == 1
-    assert seen[0] != loop_thread
 
 
 async def test_get_async_fulcra_object_reads_stdio_credentials_off_the_event_loop(monkeypatch):

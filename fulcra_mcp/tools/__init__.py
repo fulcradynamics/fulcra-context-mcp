@@ -13,6 +13,7 @@ from pathlib import PurePath
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
+import anyio.to_thread
 import structlog
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -22,7 +23,9 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from pydantic import AfterValidator, Field
 
 from ..compact_tools import CompactTools
-from ..credentials import get_async_fulcra_object, get_fulcra_object
+from ..credentials import get_async_fulcra_object
+# No tool uses the sync client now; tests still install their fake here.
+from ..credentials import get_fulcra_object  # noqa: F401
 from ..contact_identifier import parse_contact_identifier, validate_identifier, write_contact_identifier
 from ..connection_compatibility import LEGACY_OUTBOX_PATTERN
 from ..settings import settings
@@ -2016,7 +2019,7 @@ async def _list_file_entries(fulcra, path: str, fulcra_userid: str | None = None
 
 @tools_mcp.tool(annotations={"title": "Read File", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def read_file(
+async def read_file(
     path: str,
     max_bytes: int = 100000,
     include_binary: bool = False,
@@ -2049,16 +2052,16 @@ def read_file(
         spreadsheet_as_csv,
     )
 
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     path = _file_path(path)
     try:
-        file_record = fulcra.files.resolve(path, fulcra_userid=fulcra_userid)[0]
+        file_record = (await fulcra.files.resolve(path, fulcra_userid=fulcra_userid))[0]
     except Exception:
         if fulcra_userid:
             return _not_shared_message(path, fulcra_userid)
         return f"No file found at {path!r}. Use list_files to see available files."
     if as_link:
-        return json.dumps(download_link_for(fulcra, file_record, path, fulcra_userid))
+        return json.dumps(await download_link_for(fulcra, file_record, path, fulcra_userid))
     # Never more than this, however large max_bytes is: the whole of what's
     # read is held in memory.
     max_bytes = max(1, min(max_bytes, MAX_RESOURCE_BYTES))
@@ -2077,14 +2080,15 @@ def read_file(
                 f"(the most is {MAX_SPREADSHEET_FILE_BYTES}). {link_hint}"
             )
         # Closing releases the connection: the download is read as it arrives.
-        with fulcra.files.download(file_record["id"], fulcra_userid=fulcra_userid) as response:
-            data = response.read(MAX_SPREADSHEET_FILE_BYTES + 1)
+        async with await fulcra.files.download(file_record["id"], fulcra_userid=fulcra_userid) as f:
+            data = await f.aread(MAX_SPREADSHEET_FILE_BYTES + 1)
         if len(data) > MAX_SPREADSHEET_FILE_BYTES:
             return (
                 f"{path} is too large to convert here (more than "
                 f"{MAX_SPREADSHEET_FILE_BYTES} bytes). {link_hint}"
             )
-        text = spreadsheet_as_csv(data, max_bytes)
+        # Converting can take a while (up to a million cells): off the event loop.
+        text = await anyio.to_thread.run_sync(spreadsheet_as_csv, data, max_bytes)
         if text is not None:
             return f"Content of {path} (as CSV, {size_text}): {text}"
         return f"{path} looks like a spreadsheet but couldn't be read as one. {link_hint}"
@@ -2092,8 +2096,8 @@ def read_file(
     # Read only as much as can be returned, plus a little to tell whether
     # there's more and to complete a character cut off at the end.
     # Closing drops the rest of the file unread.
-    with fulcra.files.download(file_record["id"], fulcra_userid=fulcra_userid) as response:
-        data = response.read(max_bytes + 4)
+    async with await fulcra.files.download(file_record["id"], fulcra_userid=fulcra_userid) as f:
+        data = await f.aread(max_bytes + 4)
     more = len(data) > max_bytes or (size is not None and size > len(data))
     head = data[:max_bytes]
     try:
@@ -2130,7 +2134,7 @@ def read_file(
 
 @tools_mcp.tool(annotations={"title": "Write File", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-def write_file(
+async def write_file(
     path: str,
     content: str = "",
     content_type: str | None = None,
@@ -2164,7 +2168,6 @@ def write_file(
         make_upload_link,
     )
 
-    fulcra = get_fulcra_object()
     path = _file_path(path)
     if encoding == "upload_link":
         if content:
@@ -2179,10 +2182,10 @@ def write_file(
             )
         from .. import file_transfer
 
-        grant_id = file_transfer.current_grant_id()
+        grant_id = await file_transfer.request_grant_id()
         if grant_id is None:
             return "This session isn't connected to a Fulcra account."
-        url = make_upload_link(path, grant_id)
+        url = await anyio.to_thread.run_sync(make_upload_link, path, grant_id)
         return (
             f"Send the file to this link within {UPLOAD_LINK_TTL_SECONDS // 60} "
             f"minutes to save it as {path} (up to {MAX_LINK_UPLOAD_BYTES // 1024**2} MB; "
@@ -2225,7 +2228,8 @@ def write_file(
     else:
         data = content.encode("utf-8")
         content_type = content_type or guess_content_type(path, "text/plain")
-    result = fulcra.files.upload(data, content_type, len(data), path)
+    fulcra = await get_async_fulcra_object()
+    result = await fulcra.files.upload(data, content_type, len(data), path)
     return f"Wrote {path}: " + json.dumps(_slim_file(result.get("file", result)))
 
 

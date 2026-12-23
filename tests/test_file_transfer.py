@@ -94,6 +94,19 @@ async def test_a_file_too_large_for_one_message_points_to_a_link(client, fake_fu
     fake_fulcra.files.download.assert_not_called()
 
 
+async def test_a_file_larger_than_its_record_says_is_refused_unread(client, fake_fulcra, monkeypatch):
+    """The record's size can be missing or stale: the download is read only up
+    to the limit, never the whole file."""
+    monkeypatch.setattr(ft, "MAX_RESOURCE_BYTES", 10)
+    fake_fulcra.files.resolve.return_value = [dict(FILE, size=None)]
+    download = LimitedResponse(b"x" * 100)
+    fake_fulcra.files.download.return_value = download
+
+    with pytest.raises(Exception, match="as_link=true"):
+        await client.read_resource("fulcra://files/reports/q3.xlsx")
+    assert download.asked == [11] and download.closed
+
+
 # --- the panel -------------------------------------------------------------------
 
 
@@ -418,7 +431,10 @@ async def test_a_local_server_saves_the_file_to_downloads(call, fake_fulcra, tmp
 def hosted(monkeypatch):
     monkeypatch.setattr(settings, "fulcra_environment", "hosted")
     monkeypatch.setattr(settings, "oidc_server_url", "https://mcp.example")
-    monkeypatch.setattr(ft, "current_grant_id", lambda: "grant-1")
+    async def request_grant_id():
+        return "grant-1"
+
+    monkeypatch.setattr(ft, "request_grant_id", request_grant_id)
 
 
 async def test_a_hosted_server_makes_a_short_lived_link(call, fake_fulcra, hosted):
@@ -621,7 +637,7 @@ async def test_conversion_runs_off_the_event_loop(call, fake_fulcra, monkeypatch
     monkeypatch.setattr(ft, "spreadsheet_as_csv", recording_convert)
     await call("read_file", {"path": "/reports/q3.xlsx"})
 
-    assert seen["resolve"] != loop_thread
+    assert seen["resolve"] == loop_thread  # the API call waits on the loop
     assert seen["convert"] != loop_thread
 
 

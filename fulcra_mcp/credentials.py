@@ -22,7 +22,6 @@ import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 
-import anyio.from_thread
 import anyio.to_thread
 import httpx
 import structlog
@@ -174,23 +173,10 @@ def _request_bearer() -> str | None:
     return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
-def current_grant_id() -> str | None:
+async def request_grant_id() -> str | None:
     """The login behind the current request: ``"stdio"`` for a local server,
     else the OAuth proxy's id for the user's Auth0 tokens, which outlives MCP
-    token refreshes. ``None`` without a usable MCP token.
-
-    Runs in a tool's worker thread: it reads the proxy's store. Async code
-    uses ``request_grant_id`` instead."""
-    if not settings.hosted:
-        return "stdio"
-    bearer = _request_bearer()
-    if bearer is None or oauth_provider is None:
-        return None
-    return anyio.from_thread.run(oauth_provider.grant_id_for_bearer, bearer)
-
-
-async def request_grant_id() -> str | None:
-    """``current_grant_id``, for async code running on the event loop."""
+    token refreshes. ``None`` without a usable MCP token."""
     if not settings.hosted:
         return "stdio"
     bearer = _request_bearer()
