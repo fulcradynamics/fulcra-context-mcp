@@ -39,8 +39,8 @@ def test_match_unmarked_channel_and_grant(api):
     assert invitations.match(api)['results'][0]['status'] == 'matched'
 
 
-@pytest.mark.parametrize('failure', [None, 'schema', 'catalog', 'incomplete'])
-def test_unrelated_event_is_skipped_only_after_successful_resolution(api, failure):
+@pytest.mark.parametrize('failure', [None, 'schema', 'catalog', 'archived', 'incomplete'])
+def test_unrelated_event_is_skipped_unless_resolution_fails(api, failure):
     from test_agent_invitations import channel, incoming
     other = 'Event/00000000-0000-4000-8000-000000000030'
     code = invitations.prepare(api, OUT)['code']
@@ -58,8 +58,10 @@ def test_unrelated_event_is_skipped_only_after_successful_resolution(api, failur
     api.v1_catalog_schema.side_effect = schema
     if failure == 'catalog':
         api.catalog.pop()
+    if failure == 'archived':
+        api.catalog[-1]['deprecated'] = True
     result = invitations.match(api)
-    if failure:
+    if failure in ('schema', 'incomplete'):
         assert result['status'] == 'unavailable'
         assert result['diagnostic']['stage'] == 'incoming_channel'
         api.create_datashare.assert_not_called()

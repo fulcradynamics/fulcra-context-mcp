@@ -81,8 +81,12 @@ def accept(api, inviter_userid, topic, sender, introduction, response_channel=No
             for entry in catalog:
                 if entry.get('fulcra_userid') != own or entry.get('api_version') != 'v1':
                     continue
-                attempt = parse_metadata(entry.get('description')).get('acceptance', {})
-                if attempt.get('inviter_userid') == inviter_userid and attempt.get('topic') == topic:
+                try:
+                    attempt = parse_metadata(entry.get('description')).get('acceptance')
+                except ValueError:
+                    continue  # Malformed metadata holds no recognizable attempt.
+                if (isinstance(attempt, dict) and attempt.get('inviter_userid') == inviter_userid
+                        and attempt.get('topic') == topic):
                     prior.append((entry, attempt))
             if len(prior) > 1:
                 raise ValueError('Multiple acceptance attempts exist; inspect channels read-only.')
