@@ -4,6 +4,12 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.22.1 release notes
+
+- A malformed saved invitation no longer blocks the account's other invitations.
+  Invitation creation, preparation and matching skip it and log the channel; preparing
+  that channel is refused rather than overwriting it.
+
 ## 1.22.0 release notes
 
 - Expose `share.received` through MCP Events with no subscription filters and its

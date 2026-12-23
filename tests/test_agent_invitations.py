@@ -444,3 +444,18 @@ def test_create_rejects_bad_recipient_id_before_writing(creating):
         with pytest.raises(ValueError):
             invitations.create(creating, 'Leif', 'Lucian', bad)
     creating.create_data_type.assert_not_called()
+
+
+@pytest.mark.parametrize('saved', [
+    'Connection details: {"version":1,"invitation":{"code":"' + 'a' * 32 + '","state":"prepared","prefix":"open_invitation"}}',
+    'Connection details: {"version":1,"invitation":',
+])
+def test_malformed_invitation_does_not_block_others_and_is_not_replaced(api, saved):
+    bad = 'Event/00000000-0000-4000-8000-000000000030'
+    api.catalog.append(dict(channel(bad, OWN), description='Agent contact channel ' + saved))
+    code = invitations.prepare(api, OUT)['code']
+    handshake(api, code)
+    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    with pytest.raises(ValueError):
+        invitations.prepare(api, bad)
+    assert api.catalog[-1]['description'] == 'Agent contact channel ' + saved
