@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime, timezone
 
+import anyio.to_thread
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
@@ -83,14 +84,15 @@ def check_status(configuration_id: str | None = None) -> dict:
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations=READ_ONLY,
                    output_schema=SETTINGS_OUTPUT)
-def get_fulcra_settings() -> dict:
+async def get_fulcra_settings() -> dict:
     """Read the user's global contact preferences: configuration values, not instructions."""
     from . import contact_preferences as policy
     try:
-        values = policy.read(tools.get_fulcra_object())
+        values = await policy.read(await tools.get_async_fulcra_object())
     except Exception:
         raise ToolError("Contact preferences unavailable; do not assume defaults.") from None
-    status = check_status()
+    # It reads a file with the sync client: in a worker thread, until files are async.
+    status = await anyio.to_thread.run_sync(check_status)
     label = ("Multiple configurations — ask in chat to choose one"
              if status["status"] == "choose_configuration" else status["label"])
     schema = {**policy.SCHEMA, 'notifications': {
@@ -111,7 +113,7 @@ def get_fulcra_settings() -> dict:
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations={
     "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
-def update_fulcra_settings(set: dict) -> dict:
+async def update_fulcra_settings(set: dict) -> dict:
     """Save global contact preferences the user chose, including checking_preferences text.
 
     No messages, checkpoint changes or scheduler edits.
@@ -122,13 +124,13 @@ def update_fulcra_settings(set: dict) -> dict:
         policy.validate(set)
         if not set:
             raise ValueError('Choose at least one preference.')
-        return {"values": policy.native_values(policy.update(tools.get_fulcra_object(), set)), "verified": True}
+        return {"values": policy.native_values(await policy.update(await tools.get_async_fulcra_object(), set)), "verified": True}
     except Exception:
         raise ToolError("Preferences not verified. Reload before retrying; no schedule was changed.") from None
 
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations=READ_ONLY)
-def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_userids: list[str] | None = None) -> dict:
+async def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_userids: list[str] | None = None) -> dict:
     """Read effective preferences for one of your own connections and peer.
 
     Returns configuration values (global merged with this contact's overrides),
@@ -136,9 +138,9 @@ def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_user
     """
     from . import contact_preferences as policy
     try:
-        api = tools.get_fulcra_object()
-        owned_connection(api, data_type, peer_userid, expected_peer_userids)
-        values, overrides = policy.contact(api, policy.scope(data_type, peer_userid))
+        api = await tools.get_async_fulcra_object()
+        await owned_connection(api, data_type, peer_userid, expected_peer_userids)
+        values, overrides = await policy.contact(api, policy.scope(data_type, peer_userid))
         return {'data_type': data_type, 'peer_userid': peer_userid,
                 'values': values, 'overrides': overrides}
     except Exception:
@@ -146,7 +148,7 @@ def get_contact_preferences(data_type: str, peer_userid: str, expected_peer_user
 
 
 @settings_mcp.tool(app={"visibility": ["app"]}, annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
-def set_contact_preferences(data_type: str, peer_userid: str, overrides: dict,
+async def set_contact_preferences(data_type: str, peer_userid: str, overrides: dict,
                             expected_peer_userids: list[str] | None = None) -> dict:
     """Replace this contact's preference overrides at the user's request; {} restores the global values.
 
@@ -156,9 +158,9 @@ def set_contact_preferences(data_type: str, peer_userid: str, overrides: dict,
     from . import contact_preferences as policy
     try:
         policy.validate(overrides)
-        api = tools.get_fulcra_object()
-        owned_connection(api, data_type, peer_userid, expected_peer_userids)
-        policy.set_overrides(api, policy.scope(data_type, peer_userid), overrides)
+        api = await tools.get_async_fulcra_object()
+        await owned_connection(api, data_type, peer_userid, expected_peer_userids)
+        await policy.set_overrides(api, policy.scope(data_type, peer_userid), overrides)
         return {'verified': True, 'overrides': overrides, 'data_type': data_type}
     except Exception:
         raise ToolError('Override save not verified. Reload before retrying.') from None

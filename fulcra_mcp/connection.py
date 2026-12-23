@@ -2,8 +2,8 @@
 
 One authenticated request client; no ambient credentials or sharing changes.
 """
+import asyncio
 import re
-import time
 from datetime import datetime, timedelta, timezone
 from fulcra_api.exceptions import FulcraAPIError, FulcraRequestError
 
@@ -19,8 +19,8 @@ def _uuid(value):
     return isinstance(value, str) and re.fullmatch(UUID_PATTERN, value) is not None
 
 
-def channel_entry(api, owner, channel):
-    entries = api.catalog.resolve(channel, fulcra_userid=owner)
+async def channel_entry(api, owner, channel):
+    entries = await api.catalog.resolve(channel, fulcra_userid=owner)
     if len(entries) != 1:
         raise ValueError('Missing or ambiguous channel.')
     entry = entries[0]
@@ -31,14 +31,14 @@ def channel_entry(api, owner, channel):
     return entry
 
 
-def _authorize(api, own, peer, outbox, expected_peer_userids=None):
+async def _authorize(api, own, peer, outbox, expected_peer_userids=None):
     from .channel_metadata import is_template
-    entry = channel_entry(api, own, outbox)
+    entry = await channel_entry(api, own, outbox)
     if is_template(entry.get('description')) or entry.get('name') == 'connect-our-agents-standing-invitation':
         raise ValueError('An open invitation template is not a contact channel.')
     if not entry.get('recordable'):
         raise ValueError('Channel is not recordable.')
-    shares = api.shares.list_outgoing()
+    shares = await api.shares.list_outgoing()
     expected = expected_peer_userids if expected_peer_userids is not None else [peer]
     if (not isinstance(expected, list) or not expected or len(expected) > 32
             or any(not _uuid(p) or p == own for p in expected)
@@ -66,7 +66,7 @@ def _authorize(api, own, peer, outbox, expected_peer_userids=None):
     return entry
 
 
-def owned_connection(api, data_type, peer_userid, expected_peer_userids=None):
+async def owned_connection(api, data_type, peer_userid, expected_peer_userids=None):
     """Authorize an owned Event connection before reading or editing metadata."""
     from .tools import _user_defined_fields
     from .mentions import _compatible_schema
@@ -76,42 +76,42 @@ def owned_connection(api, data_type, peer_userid, expected_peer_userids=None):
     own = api.get_fulcra_userid()
     if not _uuid(own) or own == peer_userid:
         raise ValueError('Distinct authenticated owner required.')
-    entry = _authorize(api, own, peer_userid, data_type, expected_peer_userids)
-    fields, required = _user_defined_fields(api.catalog.schema(data_type, 'v1'))
+    entry = await _authorize(api, own, peer_userid, data_type, expected_peer_userids)
+    fields, required = _user_defined_fields(await api.catalog.schema(data_type, 'v1'))
     if (entry.get('record_spec', {}).get('type') != 'event'
             or not _compatible_schema({'fields': fields, 'required_fields': required})):
         raise ValueError('Event connection schema required.')
     return own, entry
 
 
-def _readback(api, entry, record):
+async def _readback(api, entry, record):
     now = datetime.now(timezone.utc)
-    rows = api.records.get(entry, now - timedelta(days=30), now + timedelta(seconds=1))
+    rows = await api.records.get(entry, now - timedelta(days=30), now + timedelta(seconds=1))
     return next((row for row in rows if row.get('id') == record['id']), None)
 
 
-def _clear_status(api, entry):
+async def _clear_status(api, entry):
     """Remove the previous assessment after a confirmed send, best effort."""
     from .contact_status import parse_status, remove_status
     try:
-        entry = channel_entry(api, entry['fulcra_userid'], entry['id'])
+        entry = await channel_entry(api, entry['fulcra_userid'], entry['id'])
         if parse_status(entry.get('description')) is None:
             return False
         description = remove_status(entry['description'])
-        api.data_types.update('Event', entry['id'].split('/')[1], {'description': description})
-        return channel_entry(api, entry['fulcra_userid'], entry['id']).get('description') == description
+        await api.data_types.update('Event', entry['id'].split('/')[1], {'description': description})
+        return (await channel_entry(api, entry['fulcra_userid'], entry['id'])).get('description') == description
     except Exception:
         return False
 
 
-def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
+async def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
          kind='message', in_reply_to=None, pri='P2', slug=None, artifacts=None,
          expected_peer_userids=None, max_attempts=2):
     result = dict(mid=mid, outbox=outbox, peer_userid=peer_userid, peer_acknowledged=False)
 
-    def posted(entry, row):
+    async def posted(entry, row):
         # A message or reply answers the contact; an ack only marks read.
-        cleared = {} if kind == 'ack' else {'status_cleared': _clear_status(api, entry)}
+        cleared = {} if kind == 'ack' else {'status_cleared': await _clear_status(api, entry)}
         return {**result, 'status': 'posted', 'record': row, **cleared}
 
     attempted = False
@@ -129,7 +129,7 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
         own = api.get_fulcra_userid()
         if not _uuid(own) or own == peer_userid:
             raise ValueError('Could not establish distinct authenticated sender and peer.')
-        entry = _authorize(api, own, peer_userid, outbox, expected_peer_userids)
+        entry = await _authorize(api, own, peer_userid, outbox, expected_peer_userids)
         if slug is None:
             record['topic'] = 'chat'
         if artifacts is not None:
@@ -137,20 +137,20 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
         jsonschema.validate({k: v for k, v in record.items() if k != 'id'},
                             {'type': 'object', **connections.CHANNEL_FIELDS, 'additionalProperties': False},
                             format_checker=jsonschema.FormatChecker())
-        existing = _readback(api, entry, record)
+        existing = await _readback(api, entry, record)
         if existing:
-            return posted(entry, existing)
-        if api.records.validate(outbox, [record], 'v1'):
+            return await posted(entry, existing)
+        if await api.records.validate(outbox, [record], 'v1'):
             raise ValueError('Channel schema validation failed; nothing submitted.')
         for attempt in range(max_attempts):
             # Revalidate even on retry; grants and record ingestion are not atomic.
-            _authorize(api, own, peer_userid, outbox, expected_peer_userids)
+            await _authorize(api, own, peer_userid, outbox, expected_peer_userids)
             if api.get_fulcra_userid() != own:
                 raise ValueError('Authenticated account changed.')
             attempted = True
             uploaded = False
             try:
-                api.records.upload(outbox, [record], 'v1', delivery='immediate')
+                await api.records.upload(outbox, [record], 'v1', delivery='immediate')
                 uploaded = True
             except FulcraAPIError as exc:
                 if exc.status_code < 500:
@@ -160,11 +160,11 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
             except (FulcraRequestError, TimeoutError, ConnectionError, OSError):
                 pass  # Uncertain transport: read first, then retry the same payload/ID.
             for poll in range(2):
-                observed = _readback(api, entry, record)
+                observed = await _readback(api, entry, record)
                 if observed:
-                    return posted(entry, observed)
+                    return await posted(entry, observed)
                 if poll == 0:
-                    time.sleep(RETRY_DELAY)
+                    await asyncio.sleep(RETRY_DELAY)
             if uploaded:
                 # Acknowledged upload may precede query visibility. Poll, don't repost.
                 return {**result, 'status': 'uncertain', 'retryable': False,
@@ -183,20 +183,20 @@ def send(api, *, peer_userid, outbox, sender, body, mid, recipients=None,
         return {**result, 'status': 'rejected', 'reason': str(exc) if isinstance(exc, (ValueError, jsonschema.ValidationError)) else 'Preflight verification failed. Nothing submitted.'}
 
 
-def end(api, *, data_type, peer_userid, archive=False):
+async def end(api, *, data_type, peer_userid, archive=False):
     """End one exact single-peer contact as the connection skill does: delete our
     narrow shares, read back that none remain, then optionally archive our channel.
     Their share with us is left alone."""
     result = dict(data_type=data_type, peer_userid=peer_userid, ended=False, archived=False)
     try:
-        own, _ = owned_connection(api, data_type, peer_userid)
-        narrow = [s for s in api.shares.list_outgoing() if not s.get('share_all_data')
+        own, _ = await owned_connection(api, data_type, peer_userid)
+        narrow = [s for s in await api.shares.list_outgoing() if not s.get('share_all_data')
                   and s.get('fulcra_data_types') == [data_type]]
         for share in narrow:
             if api.get_fulcra_userid() != own:
                 raise ValueError('Authenticated account changed.')
-            api.shares.delete(share.get('id') or share['datashare_id'])
-        remaining = api.shares.list_outgoing()
+            await api.shares.delete(share.get('id') or share['datashare_id'])
+        remaining = await api.shares.list_outgoing()
         if any(not s.get('share_all_data') and s.get('fulcra_data_types') == [data_type]
                for s in remaining):
             raise ValueError('A narrow contact grant remains.')
@@ -205,8 +205,8 @@ def end(api, *, data_type, peer_userid, archive=False):
             result['broader_access_remains'] = True
         result['ended'] = True
         if archive:
-            api.data_types.update('Event', data_type.split('/')[1], {'deprecated': True})
-            entries = api.catalog.resolve(data_type, fulcra_userid=own)
+            await api.data_types.update('Event', data_type.split('/')[1], {'deprecated': True})
+            entries = await api.catalog.resolve(data_type, fulcra_userid=own)
             if len(entries) != 1 or not entries[0].get('deprecated'):
                 raise ValueError('Archive not verified.')
             result['archived'] = True

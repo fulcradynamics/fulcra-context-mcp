@@ -39,6 +39,12 @@ ASYNC_TOOLS = {
     "archive_data_type", "restore_data_type", "create_data_type", "update_data_type",
     "delete_share", "leave_group", "create_group", "open_file_manager",
     "record_data", "delete_records",
+    "send_agent_message", "send_agent_contact_message", "end_agent_contact",
+    "set_contact_identifier", "set_contact_status", "prepare_agent_invitation",
+    "create_agent_invitation", "accept_agent_invitation",
+    "prepare_standing_agent_invitation", "match_agent_invitations",
+    "get_fulcra_settings", "update_fulcra_settings", "get_contact_preferences",
+    "set_contact_preferences",
 }
 # Resource templates that are async def, on the same terms.
 ASYNC_TEMPLATES = {"contacts://threads/id-{peer}"}

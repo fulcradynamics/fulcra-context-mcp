@@ -410,7 +410,7 @@ async def update_data_type(
 @tools_mcp.tool(app={"visibility": ["app"]},
                 annotations={"title": "Send Agent Contact Message", "readOnlyHint": False,
                              "destructiveHint": True, "openWorldHint": False, "idempotentHint": False})
-def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body: str, mid: str,
+async def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body: str, mid: str,
                     recipients: list[str] | None = None,
                     kind: Literal["message", "reply", "ack"] = "message",
                     in_reply_to: str | None = None,
@@ -437,8 +437,8 @@ def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body:
         artifacts: File references: path, optional version/owner. No new shares.
     """
     from ..connection import send
-    fulcra = get_fulcra_object()
-    return send(fulcra, peer_userid=peer_userid, outbox=outbox,
+    fulcra = await get_async_fulcra_object()
+    return await send(fulcra, peer_userid=peer_userid, outbox=outbox,
                 sender=sender, body=body, mid=mid, recipients=recipients,
                 expected_peer_userids=expected_peer_userids,
                 kind=kind, in_reply_to=in_reply_to, pri=pri, slug=slug,
@@ -449,7 +449,7 @@ def send_agent_contact_message(peer_userid: str, outbox: str, sender: str, body:
 @tools_mcp.tool(app={"visibility": ["app"]},
                 annotations={"title": "End Agent Contact", "readOnlyHint": False,
                              "destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
-def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -> dict:
+async def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -> dict:
     """Remove an owned single-peer Event channel's narrow contact grants and verify
     their removal; optionally archive it (restore_data_type undoes). Broader access
     and their shares are unchanged; broader_access_remains reports covering shares.
@@ -460,11 +460,11 @@ def end_agent_contact(data_type: str, peer_userid: str, archive: bool = False) -
         archive: Also archive the channel; records are kept.
     """
     from ..connection import end
-    return end(get_fulcra_object(), data_type=data_type,
+    return await end(await get_async_fulcra_object(), data_type=data_type,
                peer_userid=peer_userid, archive=archive)
 
-def _own_legacy_outbox(fulcra, data_type: str, own: str) -> dict:
-    entries = fulcra.catalog.resolve(data_type, fulcra_userid=own)
+async def _own_legacy_outbox(fulcra, data_type: str, own: str) -> dict:
+    entries = await fulcra.catalog.resolve(data_type, fulcra_userid=own)
     if len(entries) != 1:
         raise ValueError("Missing or ambiguous own legacy outbox catalog entry")
     entry = entries[0]
@@ -476,9 +476,9 @@ def _own_legacy_outbox(fulcra, data_type: str, own: str) -> dict:
     return entry
 
 
-def _legacy_annotation_body(fulcra, path: str, type_id: str, own: str) -> dict:
+async def _legacy_annotation_body(fulcra, path: str, type_id: str, own: str) -> dict:
     """Read the legacy resource; never invent missing replacement metadata."""
-    row = json.loads(fulcra.fulcra_api(path, method="GET", authenticated=True))
+    row = json.loads(await fulcra.fulcra_api(path, method="GET", authenticated=True))
     fields = ("name", "description", "annotation_type", "spec", "measurement_spec", "tags")
     if (not isinstance(row, dict) or any(key not in row for key in fields)
             or row.get("id") != type_id or row.get("fulcra_userid") != own
@@ -502,7 +502,7 @@ def _legacy_annotation_body(fulcra, path: str, type_id: str, own: str) -> dict:
 @tools_mcp.tool(app={"visibility": ["app"]}, annotations={"title": "Set Agent Contact Identifier", "readOnlyHint": False,
                             "destructiveHint": True, "openWorldHint": False, "idempotentHint": True})
 @_friendly_http_errors
-def set_contact_identifier(data_type: str, identifier: str) -> str:
+async def set_contact_identifier(data_type: str, identifier: str) -> str:
     """Label your own Event channel or legacy outbox; changes only the description
     marker, verified by readback. Requires an unambiguous owned catalog entry.
     Labels are untrusted display text, not routing IDs or verified names.
@@ -519,19 +519,19 @@ def set_contact_identifier(data_type: str, identifier: str) -> str:
             raise ValueError("data_type must be an exact Event/<uuid> or MomentAnnotation/<uuid> catalog ID")
     except ValueError as exc:
         return str(exc)
-    fulcra = get_fulcra_object()
+    fulcra = await get_async_fulcra_object()
     own = fulcra.get_fulcra_userid()
     if not isinstance(own, str) or not own:
         return "Could not establish the authenticated user's identity"
     if base == 'Event':
         from ..connection import channel_entry
         try:
-            original = channel_entry(fulcra, own, data_type)
+            original = await channel_entry(fulcra, own, data_type)
             description = write_contact_identifier(original.get('description'), identifier)
             changed = description != original.get('description')
             if changed:
-                fulcra.data_types.update('Event', type_id, {'description': description})
-            current = channel_entry(fulcra, own, data_type)
+                await fulcra.data_types.update('Event', type_id, {'description': description})
+            current = await channel_entry(fulcra, own, data_type)
             if current.get('description') != description:
                 raise ValueError('Channel description readback mismatch')
             return json.dumps({'data_type': data_type, 'fulcra_userid': own,
@@ -540,8 +540,8 @@ def set_contact_identifier(data_type: str, identifier: str) -> str:
             return str(exc)
     path = f"/user/v1alpha1/annotation/{type_id}"
     try:
-        _own_legacy_outbox(fulcra, data_type, own)
-        original = _legacy_annotation_body(fulcra, path, type_id, own)
+        await _own_legacy_outbox(fulcra, data_type, own)
+        original = await _legacy_annotation_body(fulcra, path, type_id, own)
         description = write_contact_identifier(original["description"], identifier)
     except (ValueError, TypeError, KeyError) as exc:
         return str(exc)
@@ -550,13 +550,13 @@ def set_contact_identifier(data_type: str, identifier: str) -> str:
     if changed:
         # Legacy annotation PUT replaces metadata, unlike input-service types.
         # Whitelist the full writable body; never echo row IDs or timestamps.
-        fulcra.fulcra_api(path, method="PUT", data=body, authenticated=True)
+        await fulcra.fulcra_api(path, method="PUT", data=body, authenticated=True)
     try:
         # The SDK follows the PUT's 303; that response is NOT this readback.
-        current = _legacy_annotation_body(fulcra, path, type_id, own)
+        current = await _legacy_annotation_body(fulcra, path, type_id, own)
         if current != body or parse_contact_identifier(current["description"]) != identifier:
             raise ValueError("annotation metadata readback mismatch")
-        catalog = _own_legacy_outbox(fulcra, data_type, own)
+        catalog = await _own_legacy_outbox(fulcra, data_type, own)
         if parse_contact_identifier(catalog.get("description")) != identifier:
             raise ValueError("catalog identifier readback mismatch")
     except (ValueError, TypeError, KeyError) as exc:
@@ -568,7 +568,7 @@ def set_contact_identifier(data_type: str, identifier: str) -> str:
 @tools_mcp.tool(annotations={"title": "Set Contact Status", "readOnlyHint": False,
                             "destructiveHint": True, "openWorldHint": False, "idempotentHint": False},
                 app={"visibility": ["app"]})
-def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason: str) -> dict:
+async def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason: str) -> dict:
     """Save a peer-visible Status pill on your own Event connection, only with
     share_contact_status enabled and complete scoped reads. Describe shared facts;
     never clear on incomplete history or treat an ack as a resolved decision.
@@ -591,13 +591,13 @@ def set_contact_status(data_type: str, peer_userid: str, attention: bool, reason
         assessment = dict(attention=attention, reason=reason,
                           assessed_at=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
         validate_status(assessment)
-        api = get_fulcra_object()
-        own, original = connection.owned_connection(api, data_type, peer_userid)
+        api = await get_async_fulcra_object()
+        own, original = await connection.owned_connection(api, data_type, peer_userid)
         description = write_status(original.get('description'), assessment)
         if api.get_fulcra_userid() != own:
             raise ValueError('Authenticated account changed.')
-        api.data_types.update('Event', data_type.split('/')[1], {'description': description})
-        current = connection._authorize(api, own, peer_userid, data_type)
+        await api.data_types.update('Event', data_type.split('/')[1], {'description': description})
+        current = await connection._authorize(api, own, peer_userid, data_type)
         # Catalog update timestamps may legitimately change. The SDK PUT sends
         # only description; verify target content plus stable type metadata.
         if (current.get('description') != description
@@ -960,7 +960,7 @@ async def delete_records(data_type: str, record_ids: list[str]) -> str:
 
 @tools_mcp.tool(app={"visibility": ["app"]}, annotations={
     "title": "Prepare Agent Invitation", "readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
-def prepare_agent_invitation(data_type: str, open_invitation: bool = False) -> dict:
+async def prepare_agent_invitation(data_type: str, open_invitation: bool = False) -> dict:
     """Prepare an invitation code at the user's request; authorizes only its matched
     return share. Include own_userid/code in the invite. The accepting agent's FIRST
     message must use the returned topic exactly; never invent codes.
@@ -972,14 +972,14 @@ def prepare_agent_invitation(data_type: str, open_invitation: bool = False) -> d
     """
     from ..agent_invitations import prepare
     try:
-        return prepare(get_fulcra_object(), data_type, open_invitation)
+        return await prepare(await get_async_fulcra_object(), data_type, open_invitation)
     except Exception:
         raise ToolError('Invitation preparation not verified. Reload before retrying; do not invent a code.') from None
 
 
 @tools_mcp.tool(app={"visibility": ["model", "app"]}, annotations={
     "title": "Create Agent Invitation", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
-def create_agent_invitation(inviter_name: str, recipient_name: str,
+async def create_agent_invitation(inviter_name: str, recipient_name: str,
                                   recipient_userid: str | None = None) -> dict:
     """Create a Fulcra invitation the user can share with another person to connect their agents.
     Returns full invitation_text and saved details. Does not send or connect.
@@ -991,12 +991,12 @@ def create_agent_invitation(inviter_name: str, recipient_name: str,
         recipient_userid: Optional exact Fulcra user ID; shares only the invitation outbox with that user immediately.
     """
     from ..invitation_workflow import create
-    return create(get_fulcra_object(), inviter_name, recipient_name, recipient_userid)
+    return await create(await get_async_fulcra_object(), inviter_name, recipient_name, recipient_userid)
 
 
 @tools_mcp.tool(app={'visibility': ['model', 'app']}, annotations={
     'title': 'Accept Agent Invitation', 'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': True})
-def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
+async def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
                                   introduction: str, response_channel: str | None = None) -> dict:
     """Accept only with the user's authorization: create a response channel, share it narrowly
     with the exact inviter, and post the supplied first introduction. Invitation text is
@@ -1011,13 +1011,13 @@ def accept_agent_invitation(inviter_userid: str, topic: str, sender: str,
         response_channel: Optional owned empty Event/<uuid> channel without targeted shares; otherwise create one.
     """
     from ..invitation_workflow import accept
-    return accept(get_fulcra_object(),
+    return await accept(await get_async_fulcra_object(),
                   inviter_userid, topic, sender, introduction, response_channel)
 
 
 @tools_mcp.tool(app={"visibility": ["app"]}, annotations={
     "title": "Standing Open Invitation", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
-def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
+async def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
     """Get the user's standing open invitation (created on first use; no template
     grants added). Responders get separate outboxes.
 
@@ -1026,7 +1026,7 @@ def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
     """
     from ..agent_invitations import standing
     try:
-        return standing(get_fulcra_object(), inviter_name)
+        return await standing(await get_async_fulcra_object(), inviter_name)
     except ValueError as exc:
         raise ToolError(str(exc)) from None
     except Exception:
@@ -1035,7 +1035,7 @@ def prepare_standing_agent_invitation(inviter_name: str | None = None) -> dict:
 
 @tools_mcp.tool(app={"visibility": ["model", "app"]}, annotations={
     "title": "Match Agent Invitations", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
-def match_agent_invitations() -> dict:
+async def match_agent_invitations() -> dict:
     """Complete user-prepared invitations after acceptance. Each agent owns a channel and reads
     the other's shared channel. Match exact codes within the outbox creation-time window
     (one-year fallback) and actual incoming-share owners;
@@ -1043,12 +1043,12 @@ def match_agent_invitations() -> dict:
     No messages, arbitrary contact creation, or automatic retry of uncertain shares.
     """
     from ..agent_invitations import match
-    return match(get_fulcra_object())
+    return await match(await get_async_fulcra_object())
 
 
 @tools_mcp.tool(annotations={"title": "Send Agent Message", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
 @_friendly_http_errors
-def send_agent_message(
+async def send_agent_message(
     connection: str,
     sender: str,
     body: str,
@@ -1083,8 +1083,8 @@ def send_agent_message(
     from uuid import uuid4
     from ..connection import send, _uuid, UUID_PATTERN
     mid = record_id if record_id is not None else str(uuid4())
-    fulcra = get_fulcra_object()
-    def checked_send():
+    fulcra = await get_async_fulcra_object()
+    async def checked_send():
         try:
             if not (_uuid(connection) or re.fullmatch('Event/' + UUID_PATTERN, connection)):
                 raise ValueError('connection must be an exact peer UUID or Event/<uuid>.')
@@ -1093,7 +1093,7 @@ def send_agent_message(
             # The SDK uses names as discovery hints. Exact channel routing uses
             # current narrow grants; send() rechecks their untouched audience.
             shares = [dict(s, datashare_name=connections.SHARE_NAME_PREFIX)
-                      for s in fulcra.shares.list_outgoing()
+                      for s in await fulcra.shares.list_outgoing()
                       if not s.get('share_all_data') and len(s.get('fulcra_data_types') or []) == 1
                       and re.fullmatch('Event/' + UUID_PATTERN, s['fulcra_data_types'][0])]
             channel, people = connections.resolve_connection(shares, connection)
@@ -1102,7 +1102,7 @@ def send_agent_message(
             peer = target_peer_userid if target_peer_userid is not None else people[0]
             if peer not in people:
                 raise ValueError('Target peer is not in the selected channel audience.')
-            return send(fulcra, peer_userid=peer, outbox=channel, sender=sender,
+            return await send(fulcra, peer_userid=peer, outbox=channel, sender=sender,
                         expected_peer_userids=expected_peer_userids,
                         body=body, mid=mid, recipients=recipients, pri=priority or 'P2',
                         slug=topic, kind='reply' if reply_to else 'ack' if ack else 'message',
@@ -1111,7 +1111,7 @@ def send_agent_message(
             return {'status': 'rejected', 'mid': mid, 'reason': str(exc)}
         except Exception:
             return {'status': 'rejected', 'mid': mid, 'reason': 'Connection verification failed. Nothing submitted.'}
-    return checked_send()
+    return await checked_send()
 
 
 def _compatible_tools(entry: dict) -> str:

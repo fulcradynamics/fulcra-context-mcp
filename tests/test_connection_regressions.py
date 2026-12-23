@@ -11,7 +11,7 @@ from test_connection_send import API, OWN, PEER, OUT, MID
 
 
 @pytest.mark.parametrize('stop', ['revoked', 'account', 'denied'])
-def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
+async def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
     api = API()
     writes = []
     def write(*args, **kwargs):
@@ -29,7 +29,7 @@ def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, st
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0)
     monkeypatch.setattr(API, 'records', records_from(lambda *a, **kw: []), raising=False)
-    result = tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
+    result = await tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
     assert result['status'] == 'uncertain'
     assert len(writes) == 1
     assert result.get('retryable') is False

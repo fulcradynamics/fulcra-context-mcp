@@ -5,6 +5,7 @@ import subprocess
 from unittest.mock import Mock
 
 import pytest
+from conftest import as_async
 
 from fulcra_mcp.tools import _slim_share
 from fulcra_mcp.mentions import _thread_labels, CHANNEL_SCHEMA
@@ -56,7 +57,7 @@ def test_non_event_grants_do_not_block_discovery(selectors, valid):
 
 
 @pytest.mark.parametrize('selectors', [[], ['file:/a'], ['filehistory:/a']])
-def test_raw_private_checker_accepts_non_event_grants(selectors):
+async def test_raw_private_checker_accepts_non_event_grants(selectors):
     api = Mock()
     api.shares.list_outgoing.return_value = [dict(share_all_data=False, fulcra_data_types=selectors)]
-    _check_state_shares(api, {'id': TYPE})
+    await _check_state_shares(as_async(api), {'id': TYPE})
