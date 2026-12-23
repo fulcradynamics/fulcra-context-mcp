@@ -11,7 +11,7 @@ from test_direct_connection_send import ARGS, ENV, GRANT, OUTBOX, PEER
 
 
 @pytest.mark.parametrize('preexisting', [False, True])
-def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, preexisting):
+async def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, preexisting):
     api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': FAKE_USER_ID})
     observed = dict(id=ENV['id'], body='different', artifacts=None, recipients=[])
@@ -46,7 +46,7 @@ def test_sdk_post_is_event_jsonl_and_independent_scoped_readback(monkeypatch, pr
             return httpx.Response(200, content=('\n'.join(json.dumps(r) for r in rows)).encode())
         return httpx.Response(200, json=result)
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
-    result = tools.send_agent_contact_message(**ARGS)
+    result = await tools.send_agent_contact_message(**ARGS)
     assert result['status'] == 'posted', result
     assert result['peer_acknowledged'] is False
     assert result['record'] == observed

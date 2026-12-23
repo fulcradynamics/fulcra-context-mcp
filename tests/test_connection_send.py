@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
+from conftest import as_async
 from conftest import records_from, sdk_namespaces
 from fulcra_mcp import connection
 
@@ -53,72 +54,72 @@ def api(monkeypatch, request):
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0, raising=False)
     return value
 
-def send(api, **kw):
-    return connection.send(api, **(dict(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID) | kw))
+async def send(api, **kw):
+    return await connection.send(as_async(api), **(dict(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID) | kw))
 
-def test_event_exact_readback_and_same_id(api):
-    result = send(api)
+async def test_event_exact_readback_and_same_id(api):
+    result = await send(api)
     assert result['status'] == 'posted'
     assert result['record']['id'] == MID
     assert 'note' not in api.writes[0]
-    assert send(api)['status'] == 'posted'
+    assert (await send(api))['status'] == 'posted'
     assert len(api.writes) == 1
-    assert send(api, body='changed')['status'] == 'posted'
+    assert (await send(api, body='changed'))['status'] == 'posted'
     assert len(api.writes) == 1
 
 @pytest.mark.parametrize('extra', [dict(body='x'*4001), dict(kind='heartbeat'), dict(recipients=[]), dict(mid=MID.upper()+' '), dict(kind='reply')])
-def test_invalid_never_writes(api, extra, monkeypatch):
+async def test_invalid_never_writes(api, extra, monkeypatch):
     api.rows = [{'id': MID}]
     def forbidden(*args, **kwargs):
         pytest.fail('Invalid outgoing content must be rejected before lookup')
     monkeypatch.setattr(API, 'records', records_from(forbidden))
-    assert send(api, **extra)['status'] == 'rejected'
+    assert (await send(api, **extra))['status'] == 'rejected'
     assert api.writes == []
 
-def test_reply_and_ack_accept_references_without_inheriting_topic(api):
-    assert send(api, kind='reply', in_reply_to=TARGET)['record']['topic'] == 'chat'
+async def test_reply_and_ack_accept_references_without_inheriting_topic(api):
+    assert (await send(api, kind='reply', in_reply_to=TARGET))['record']['topic'] == 'chat'
     api.rows = []; api.target['kind'] = 'ack'
-    assert send(api, kind='ack', in_reply_to=TARGET)['status'] == 'posted'
+    assert (await send(api, kind='ack', in_reply_to=TARGET))['status'] == 'posted'
 
-def test_retries_same_payload_and_never_auth_denial(api):
+async def test_retries_same_payload_and_never_auth_denial(api):
     api.failure = TimeoutError()
-    assert send(api)['status'] == 'uncertain'
+    assert (await send(api))['status'] == 'uncertain'
     assert len(api.writes) == 2 and api.writes[0] == api.writes[1]
     api.writes = []; api.failure = FulcraAPIError(403, 'denied')
-    denied = send(api)
+    denied = await send(api)
     assert denied['status'] == 'rejected' and denied['retryable'] is False
     assert len(api.writes) == 1
 
-def test_successful_upload_is_not_repeated_while_ingestion_is_pending(api, monkeypatch):
+async def test_successful_upload_is_not_repeated_while_ingestion_is_pending(api, monkeypatch):
     monkeypatch.setattr(API, 'records', records_from(lambda *args, **kwargs: []))
-    result = send(api)
+    result = await send(api)
     assert result['status'] == 'uncertain'
     assert result['retryable'] is False
     assert len(api.writes) == 1
 
 
-def test_broad_grant_does_not_block_connection(api):
+async def test_broad_grant_does_not_block_connection(api):
     api.datashares.append(dict(id=TARGET, share_all_data=True, fulcra_data_types=[], permissions=[]))
-    assert send(api)['status'] == 'posted'
+    assert (await send(api))['status'] == 'posted'
     assert len(api.writes) == 1
 
 @pytest.mark.parametrize('change', [dict(grant_type='group'), dict(sharing_fulcra_userid=OWN), dict(fulcra_data_types=[IN, OUT]), dict(time_start='2026-01-01')])
-def test_reply_reference_does_not_require_incoming_grant(api, change):
+async def test_reply_reference_does_not_require_incoming_grant(api, change):
     grants = api.get_shared_datasets()
     grants[0].update(change)
     api.get_shared_datasets = lambda: grants
-    assert send(api, kind='ack', in_reply_to=TARGET)['status'] == 'posted'
+    assert (await send(api, kind='ack', in_reply_to=TARGET))['status'] == 'posted'
 
-def test_old_reply_target_and_artifact_validation(api):
+async def test_old_reply_target_and_artifact_validation(api):
     api.target['start_time'] = '2000-01-01T00:00:00+00:00'
-    assert send(api, kind='reply', in_reply_to=TARGET)['status'] == 'posted'
+    assert (await send(api, kind='reply', in_reply_to=TARGET))['status'] == 'posted'
     api.writes = []; api.rows = []
-    assert send(api, artifacts=[{'unexpected':'field'}])['status'] == 'rejected'
+    assert (await send(api, artifacts=[{'unexpected':'field'}]))['status'] == 'rejected'
     assert not api.writes
 
 @pytest.mark.parametrize('tool', ['send_agent_contact_message', 'send_agent_message'])
 @pytest.mark.parametrize('kind', ['reply', 'ack'])
-def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind):
+async def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind):
     from fulcra_mcp import tools
     def forbidden(*args, **kwargs):
         raise AssertionError('No peer lookup is needed to send')
@@ -136,12 +137,12 @@ def test_explicit_reference_never_reads_peer(api, monkeypatch, tool, kind):
         args.update(peer_userid=PEER, outbox=OUT, mid=MID, kind=kind, in_reply_to=target)
     else:
         args.update(connection=OUT, record_id=MID, **{('reply_to' if kind == 'reply' else 'ack'): target})
-    result = getattr(tools, tool)(**args)
+    result = await getattr(tools, tool)(**args)
     assert result['status'] == 'posted'
     assert result['record']['in_reply_to'] == target
 
 
-def test_event_identifier_preserves_conversion_provenance(api, monkeypatch):
+async def test_event_identifier_preserves_conversion_provenance(api, monkeypatch):
     import json
     from fulcra_mcp import tools
     description = 'connect-agents-with-anyone channel\nconverted_from_mesh: []\n[mesh_identifier: "Old"]'
@@ -153,7 +154,7 @@ def test_event_identifier_preserves_conversion_provenance(api, monkeypatch):
         entry.update(values)
     api.update_data_type = update
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
-    result = json.loads(tools.set_contact_identifier(OUT, 'New'))
+    result = json.loads(await tools.set_contact_identifier(OUT, 'New'))
     assert result['verified'] and result['changed']
     assert len(updates) == 1
     assert entry['description'] == description.replace('[mesh_identifier: "Old"]', 'Contact label: "New"')
@@ -174,10 +175,10 @@ def _with_status(api, attention):
 
 @pytest.mark.parametrize('kind', ['message', 'reply'])
 @pytest.mark.parametrize('attention', [True, False])
-def test_posted_message_or_reply_clears_all_status(api, kind, attention):
+async def test_posted_message_or_reply_clears_all_status(api, kind, attention):
     from fulcra_mcp.contact_status import parse_status
     _with_status(api, attention)
-    result = send(api, **({'kind': 'reply', 'in_reply_to': TARGET} if kind == 'reply' else {}))
+    result = await send(api, **({'kind': 'reply', 'in_reply_to': TARGET} if kind == 'reply' else {}))
     assert result['status'] == 'posted' and result['status_cleared'] is True
     assert api.updates[0][:2] == ('Event', OUT.split('/')[1])
     status = parse_status(api.description)
@@ -185,40 +186,40 @@ def test_posted_message_or_reply_clears_all_status(api, kind, attention):
     assert '[contact_status:' not in api.description
 
 
-def test_status_clears_from_whitespace_folded_description(api):
+async def test_status_clears_from_whitespace_folded_description(api):
     import re
     _with_status(api, True)
     api.description = re.sub(r'\s+', ' ', api.description + '\n[mesh_identifier: "Alex"]')
-    result = send(api)
+    result = await send(api)
     assert result['status_cleared'] is True
     assert api.description == 'connect-agents-with-anyone channel  [mesh_identifier: "Alex"]'
 
 
-def test_ack_leaves_status_alone(api):
+async def test_ack_leaves_status_alone(api):
     _with_status(api, True)
-    result = send(api, kind='ack', body='ack', in_reply_to=TARGET)
+    result = await send(api, kind='ack', body='ack', in_reply_to=TARGET)
     assert result['status'] == 'posted' and 'status_cleared' not in result and api.updates == []
 
 
-def test_failed_clear_does_not_fail_the_post(api):
+async def test_failed_clear_does_not_fail_the_post(api):
     _with_status(api, True)
     def denied(*args): raise FulcraAPIError(403, 'denied')
     api.update_data_type = denied
-    result = send(api)
+    result = await send(api)
     assert result['status'] == 'posted' and result['status_cleared'] is False
 
 
 @pytest.mark.parametrize('failure', [TimeoutError(), FulcraAPIError(403, 'denied')])
-def test_unconfirmed_or_rejected_send_preserves_status(api, failure):
+async def test_unconfirmed_or_rejected_send_preserves_status(api, failure):
     _with_status(api, True)
     before = api.description
     api.failure = failure
-    assert send(api)['status'] in ('uncertain', 'rejected')
+    assert (await send(api))['status'] in ('uncertain', 'rejected')
     assert api.description == before and api.updates == []
 
 
 @pytest.mark.parametrize('tool', ['send_agent_contact_message', 'send_agent_message'])
-def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, monkeypatch, tool):
+async def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, monkeypatch, tool):
     from fulcra_mcp import tools
     _with_status(api, False)
     api.description += '\n[mesh_identifier: "Alex"]'
@@ -228,6 +229,6 @@ def test_ui_and_agent_sends_remove_status_without_changing_other_metadata(api, m
         args.update(peer_userid=PEER, outbox=OUT, mid=MID)
     else:
         args.update(connection=OUT, record_id=MID)
-    result = getattr(tools, tool)(**args)
+    result = await getattr(tools, tool)(**args)
     assert result['status'] == 'posted' and result['status_cleared'] is True
     assert api.description == 'connect-agents-with-anyone channel\n\n[mesh_identifier: "Alex"]'

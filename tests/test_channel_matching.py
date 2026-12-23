@@ -2,6 +2,7 @@
 import json
 
 import pytest
+from conftest import as_async
 
 from test_direct_connection_send import backend, ARGS
 from test_agent_invitations import api, OWN, PEER, OUT, IN, handshake
@@ -31,19 +32,19 @@ def test_discover_schema_compatible_unmarked_channel():
     assert PEER in _thread_labels({'data types usable with: get_records': [entry]}, shares)
 
 
-def test_match_unmarked_channel_and_grant(api):
-    code = invitations.prepare(api, OUT)['code']
+async def test_match_unmarked_channel_and_grant(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     api.catalog_rows[1]['description'] = 'Messages for this project'
     api.shares.list_incoming.return_value[1]['datashare_name'] = None
     handshake(api, code)
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
 
 
 @pytest.mark.parametrize('failure', [None, 'schema', 'catalog', 'incomplete'])
-def test_unrelated_event_is_skipped_only_after_successful_resolution(api, failure):
+async def test_unrelated_event_is_skipped_only_after_successful_resolution(api, failure):
     from test_agent_invitations import channel, incoming
     other = 'Event/00000000-0000-4000-8000-000000000030'
-    code = invitations.prepare(api, OUT)['code']
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     api.catalog_rows.append(channel(other, PEER))
     api.shares.list_incoming.return_value.append(dict(incoming(channel=other), datashare_name='Workout export'))
@@ -58,7 +59,7 @@ def test_unrelated_event_is_skipped_only_after_successful_resolution(api, failur
     api.catalog.schema.side_effect = schema
     if failure == 'catalog':
         api.catalog_rows.pop()
-    result = invitations.match(api)
+    result = await invitations.match(as_async(api))
     if failure:
         assert result['status'] == 'unavailable'
         assert result['diagnostic']['stage'] == 'incoming_channel'
@@ -72,9 +73,9 @@ def test_unrelated_event_is_skipped_only_after_successful_resolution(api, failur
     'Project notes\n[connection_setup_session: "codex://threads/00000000-0000-4000-8000-000000000001"]\n[mesh_identifier: "Alex"]',
     'Agent contact channel\nSetup conversation: "codex://threads/00000000-0000-4000-8000-000000000001"\nContact label: "Alex"',
 ])
-def test_invitation_lives_on_outbox_and_preserves_other_metadata(api, original):
+async def test_invitation_lives_on_outbox_and_preserves_other_metadata(api, original):
     api.catalog_rows[0]['description'] = original
-    prepared = invitations.prepare(api, OUT)
+    prepared = await invitations.prepare(as_async(api), OUT)
     assert prepared['code'] in api.catalog_rows[0]['description']
     api.create_data_type.assert_not_called()
     from fulcra_mcp.channel_metadata import parse_metadata, write_metadata
@@ -82,7 +83,7 @@ def test_invitation_lives_on_outbox_and_preserves_other_metadata(api, original):
     assert metadata['invitation']['state'] == 'prepared'
     assert write_metadata(api.catalog_rows[0]['description'], None) == original + '\n'
     handshake(api, prepared['code'])
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
     metadata = parse_metadata(api.catalog_rows[0]['description'])
     assert metadata['peers'] == [{'fulcra_userid': PEER, 'data_type': IN}]
     assert metadata['invitation']['state'] == 'completed'
@@ -91,13 +92,13 @@ def test_invitation_lives_on_outbox_and_preserves_other_metadata(api, original):
     assert api.catalog_rows[1]['description'] == 'connect-our-agents channel'
 
 
-def test_explicit_association_needs_no_invitation_or_peer_metadata(api):
+async def test_explicit_association_needs_no_invitation_or_peer_metadata(api):
     from fulcra_mcp.channel_metadata import save_peer, parse_metadata
     api.catalog_rows[1]['description'] = '[agent_connection: invalid stale metadata]'
     api.catalog_rows[1]['fields'] = {'custom_note': {'type': 'string'}}
     api.catalog_rows[1]['required_fields'] = ['custom_note']
     api.catalog.schema.side_effect = AssertionError('Explicit pairing needs no protocol schema')
-    save_peer(api, OWN, OUT, PEER, IN)
+    await save_peer(as_async(api), OWN, OUT, PEER, IN)
     assert parse_metadata(api.catalog_rows[0]['description'])['peers'] == [
         {'fulcra_userid': PEER, 'data_type': IN}]
     api.shares.create.assert_not_called()
@@ -105,10 +106,10 @@ def test_explicit_association_needs_no_invitation_or_peer_metadata(api):
     api.catalog.schema.assert_not_called()
 
 
-def test_metadata_save_requires_readback(api):
+async def test_metadata_save_requires_readback(api):
     api.data_types.update.side_effect = lambda *args: None
     with pytest.raises(ValueError, match='verified'):
-        invitations.prepare(api, OUT)
+        await invitations.prepare(as_async(api), OUT)
 
 
 async def test_open_template_cannot_be_selected_for_send(call, backend):
@@ -120,26 +121,26 @@ async def test_open_template_cannot_be_selected_for_send(call, backend):
     fake.records.upload.assert_not_called()
 
 
-def test_multiple_peers_and_unrelated_metadata_survive_matching(api):
+async def test_multiple_peers_and_unrelated_metadata_survive_matching(api):
     from fulcra_mcp.channel_metadata import parse_metadata, write_metadata, save_peer
     from test_agent_invitations import OTHER, channel
     existing = {'version': 1, 'peers': [{'fulcra_userid': OTHER, 'data_type': IN}], 'extension': {'keep': True}}
     api.catalog_rows[0]['description'] = write_metadata('Notes\n[mesh_identifier: "Alex"]', existing)
     api.catalog_rows.append(channel(IN, OTHER))
-    save_peer(api, OWN, OUT, PEER, IN)
-    save_peer(api, OWN, OUT, PEER, IN)
+    await save_peer(as_async(api), OWN, OUT, PEER, IN)
+    await save_peer(as_async(api), OWN, OUT, PEER, IN)
     value = parse_metadata(api.catalog_rows[0]['description'])
     assert value['peers'] == existing['peers'] + [{'fulcra_userid': PEER, 'data_type': IN}]
     assert value['extension'] == {'keep': True}
     assert api.catalog_rows[0]['description'].startswith('Notes\n[mesh_identifier: "Alex"]\nConnection details: ')
 
 
-def test_preparing_another_outbox_does_not_rewrite_completed_decisions(api):
+async def test_preparing_another_outbox_does_not_rewrite_completed_decisions(api):
     from fulcra_mcp.channel_metadata import parse_metadata, write_metadata
     from test_agent_invitations import channel
-    code = invitations.prepare(api, OUT)['code']
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
     metadata = parse_metadata(api.catalog_rows[0]['description'])
     metadata['peers'] = []  # A subsequent explicitly edited decision.
     api.catalog_rows[0]['description'] = write_metadata(api.catalog_rows[0]['description'], metadata)
@@ -147,6 +148,6 @@ def test_preparing_another_outbox_does_not_rewrite_completed_decisions(api):
     second = OUT[:-1] + '1'
     api.catalog_rows.append(channel(second, OWN))
     api.data_types.update.reset_mock()
-    invitations.prepare(api, second)
+    await invitations.prepare(as_async(api), second)
     assert api.catalog_rows[0]['description'] == before
     assert api.data_types.update.call_count == 1

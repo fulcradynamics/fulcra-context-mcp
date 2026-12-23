@@ -256,11 +256,32 @@ def as_async(api):
     credentials on the same fake transport; for a mock, an ``AsyncView``."""
     # (an autospec'd fake passes isinstance too)
     if isinstance(api, FulcraAPI) and not isinstance(api, unittest.mock.NonCallableMock):
-        return AsyncFulcraAPI(
+        async_api = AsyncFulcraAPI(
             credentials=api.fulcra_credentials,
             http_client=httpx.AsyncClient(transport=api.http_client._transport, follow_redirects=True),
         )
+        # A test's patches of the sync client (monkeypatch.setattr on it or its
+        # namespaces) apply to this one too; patched operations become awaitable.
+        _copy_patches(api, async_api, AsyncFulcraAPI)
+        for name, namespace in _sdk_namespaces(AsyncFulcraAPI).items():
+            _copy_patches(getattr(api, name), getattr(async_api, name), namespace)
+        return async_api
     return AsyncView(api)
+
+
+def _copy_patches(sync_obj, async_obj, cls):
+    for name, value in vars(sync_obj).items():
+        if not callable(value) or isinstance(value, type) or name not in dir(cls):
+            continue
+        attr = inspect.getattr_static(cls, name, None)
+        if isinstance(attr, operation) or inspect.iscoroutinefunction(attr):
+            async def call(*args, _value=value, **kwargs):
+                result = _value(*args, **kwargs)
+                return await result if inspect.isawaitable(result) else result
+
+            setattr(async_obj, name, call)
+        else:
+            setattr(async_obj, name, value)
 
 
 @pytest.fixture(autouse=True)

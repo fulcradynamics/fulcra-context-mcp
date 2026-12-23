@@ -16,7 +16,10 @@ def default_preferences(monkeypatch):
     # Status-projection tests isolate the separate preference store; its real
     # persistence/authentication paths are covered in test_contact_preferences.
     from fulcra_mcp import contact_preferences as policy
-    monkeypatch.setattr(policy, 'read', lambda api: dict(policy.DEFAULTS))
+    async def read(api):
+        return dict(policy.DEFAULTS)
+
+    monkeypatch.setattr(policy, 'read', read)
 
 
 def state(fake, last_checked=None, **changes):

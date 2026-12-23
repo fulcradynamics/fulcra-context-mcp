@@ -30,10 +30,9 @@ def api(monkeypatch):
     return api
 
 
-def test_tool_description_only_verified_and_noop(api):
-    fn = getattr(tools, 'set_contact_identifier')
+async def test_tool_description_only_verified_and_noop(api):
     original = dict(api.entry)
-    result = json.loads(fn(TYPE_ID, 'Travel'))
+    result = json.loads(await tools.set_contact_identifier(TYPE_ID, 'Travel'))
     assert result['identifier'] == 'Travel' and result['changed'] is True
     assert api.entry == {**original, 'description': helper().write_contact_identifier(original['description'], 'Travel')}
     api.data_types.update.assert_not_called()
@@ -44,51 +43,51 @@ def test_tool_description_only_verified_and_noop(api):
     assert api.catalog.resolve.call_count == 2
     for call in api.catalog.resolve.call_args_list:
         assert call.kwargs == {'fulcra_userid': 'own'}
-    result = json.loads(fn(TYPE_ID, 'Travel'))
+    result = json.loads(await tools.set_contact_identifier(TYPE_ID, 'Travel'))
     assert result['changed'] is False
     assert api.catalog.resolve.call_count == 4
     assert sum(c.kwargs['method'] == 'PUT' for c in api.fulcra_api.call_args_list) == 1
 
 
 @pytest.mark.parametrize('change', [{'fulcra_userid': 'peer'}, {'fulcra_userid': None}, {'name': 'Not connection'}, {'id': 'MomentAnnotation/other'}, {'deprecated': True}])
-def test_tool_ownership_and_scope(api, change):
+async def test_tool_ownership_and_scope(api, change):
     api.entry.update(change)
-    result = getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
+    result = await tools.set_contact_identifier(TYPE_ID, 'Travel')
     assert 'verified' not in result.lower()
     api.data_types.update.assert_not_called()
 
 
-def test_tool_ambiguous_resolution_and_malformed_marker(api):
+async def test_tool_ambiguous_resolution_and_malformed_marker(api):
     api.catalog.resolve.side_effect = lambda *a, **kw: [dict(api.entry), dict(api.entry)]
-    assert 'ambiguous' in (getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
+    assert 'ambiguous' in (await tools.set_contact_identifier(TYPE_ID, 'Travel')).lower()
     api.data_types.update.assert_not_called()
     api.catalog.resolve.side_effect = lambda *a, **kw: [dict(api.entry)]
     api.entry['description'] = 'Prose [mesh_identifier: bad]'
-    assert 'malformed' in (getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')).lower()
+    assert 'malformed' in (await tools.set_contact_identifier(TYPE_ID, 'Travel')).lower()
     api.data_types.update.assert_not_called()
 
 
-def test_tool_readback_mismatch_is_not_success(api):
+async def test_tool_readback_mismatch_is_not_success(api):
     original_transport = api.fulcra_api.side_effect
     api.fulcra_api.side_effect = lambda path, **kw: original_transport(path, **{**kw, 'method': 'GET'})
-    result = getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
+    result = await tools.set_contact_identifier(TYPE_ID, 'Travel')
     assert 'could not verify' in result.lower()
 
 
 @pytest.mark.parametrize('value', ['MomentAnnotation/not-a-uuid', 'Metric/12345678-1234-4234-8234-123456789abc', '12345678-1234-4234-8234-123456789abc'])
-def test_tool_rejects_invalid_id_without_lookup(api, value):
-    getattr(tools, 'set_contact_identifier')(value, 'Travel')
+async def test_tool_rejects_invalid_id_without_lookup(api, value):
+    await tools.set_contact_identifier(value, 'Travel')
     api.catalog.resolve.assert_not_called()
     api.data_types.update.assert_not_called()
 
 
-def test_tool_requires_auth(monkeypatch):
+async def test_tool_requires_auth(monkeypatch):
     from fastmcp.exceptions import ToolError
     def denied():
         raise ToolError('not connected')
     monkeypatch.setattr(tools, 'get_fulcra_object', denied)
     with pytest.raises(ToolError, match='not connected'):
-        getattr(tools, 'set_contact_identifier')(TYPE_ID, 'Travel')
+        await tools.set_contact_identifier(TYPE_ID, 'Travel')
 
 import pytest
 

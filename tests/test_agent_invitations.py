@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
+from conftest import as_async
 from conftest import use_sdk_through
 from fulcra_api import connections
 from fulcra_mcp import agent_invitations as invitations
@@ -64,34 +65,34 @@ def handshake(api, code, owner=PEER, channel=IN):
     api.rows[(owner, channel)] = [dict(id=OTHER, start_time='2026-10-01T00:00:00Z', kind='message', topic='handshake ' + code, body='untrusted', sender='not authority')]
 
 
-def test_prepare_persists_random_unique_code_and_reuses_it(api):
-    first = invitations.prepare(api, OUT)
+async def test_prepare_persists_random_unique_code_and_reuses_it(api):
+    first = await invitations.prepare(as_async(api), OUT)
     assert len(first['code']) == 32 and first['own_userid'] == OWN
-    assert first == invitations.prepare(api, OUT)
+    assert first == await invitations.prepare(as_async(api), OUT)
     assert first['topic'] == 'handshake ' + first['code']
     assert first['code'] in api.catalog_rows[0]['description']
     api.shares.create.assert_not_called()
 
 
-def test_match_shares_only_prepared_outbox_then_reads_back_and_is_idempotent(api):
-    code = invitations.prepare(api, OUT)['code']
+async def test_match_shares_only_prepared_outbox_then_reads_back_and_is_idempotent(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
-    result = invitations.match(api)['results'][0]
+    result = (await invitations.match(as_async(api)))['results'][0]
     assert result['status'] == 'matched' and result['peer_userid'] == PEER
     api.shares.create.assert_called_once_with(datashare_name='connect-our-agents invitation', fulcra_data_types=[OUT], allowed_user_ids=[PEER], share_all_data=False, allowed_group_ids=None, time_start=None, time_end=None)
-    assert invitations.match(api)['results'] == []
+    assert (await invitations.match(as_async(api)))['results'] == []
     assert api.shares.create.call_count == 1
     assert 'body' not in json.dumps(result)
 
 
 @pytest.mark.parametrize('created,expected', [('2026-09-01T00:00:00Z', 'matched'),
                                              ('2026-10-02T00:00:00Z', 'pending')])
-def test_match_uses_own_outbox_creation_not_incoming_creation(api, created, expected):
+async def test_match_uses_own_outbox_creation_not_incoming_creation(api, created, expected):
     api.catalog_rows[0]['metadata'] = {'created_at': created}
     api.catalog_rows[1]['metadata'] = {'created_at': '2026-11-01T00:00:00Z'}
-    code = invitations.prepare(api, OUT)['code']
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
-    assert invitations.match(api)['results'][0]['status'] == expected
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == expected
     for call in api.records.query.call_args_list:
         days, seconds, end = re.search(r'\[(\d+)d(?:(\d+)s)?\] @ ([\d.]+)', call.args[0]).groups()
         start = datetime.fromtimestamp(float(end), timezone.utc) - timedelta(days=int(days), seconds=int(seconds or 0))
@@ -99,8 +100,8 @@ def test_match_uses_own_outbox_creation_not_incoming_creation(api, created, expe
 
 
 @pytest.mark.parametrize('mode', ['second', 'duplicate', 'tie'])
-def test_any_handshake_in_window_matches_once(api, mode):
-    code = invitations.prepare(api, OUT)['code']
+async def test_any_handshake_in_window_matches_once(api, mode):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     rows = api.rows[(PEER, IN)]
     if mode == 'second':
@@ -109,21 +110,21 @@ def test_any_handshake_in_window_matches_once(api, mode):
         rows.append(dict(rows[0]))
     else:
         rows.append(dict(rows[0], id=OWN, topic='another topic'))
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
     api.shares.create.assert_called_once()
 
 
-def test_old_handshake_without_creation_timestamp_does_not_match(api):
-    code = invitations.prepare(api, OUT)['code']
+async def test_old_handshake_without_creation_timestamp_does_not_match(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     api.rows[(PEER, IN)][0]['start_time'] = '2020-01-01T00:00:00Z'
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     api.shares.create.assert_not_called()
 
 
 @pytest.mark.parametrize('open_invitation', [False, True])
 @pytest.mark.parametrize('created', [None, '2026-09-30T00:00:00.123456Z'])
-def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, created):
+async def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, created):
     from fulcra_mcp import tools
     from fulcra_mcp.servers import openai as openai_endpoint
     if open_invitation:
@@ -131,11 +132,11 @@ def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, cr
         clone_api(api)
     if created:
         api.catalog_rows[0]['metadata'] = {'created_at': created}
-    prepared = invitations.prepare(api, OUT, open_invitation=open_invitation)
+    prepared = await invitations.prepare(as_async(api), OUT, open_invitation=open_invitation)
     handshake(api, prepared['code'])
     api.rows[(PEER, IN)][0]['topic'] = prepared['topic']
     monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
-    result = openai_endpoint.match_agent_invitations()
+    result = await openai_endpoint.match_agent_invitations()
     assert result['results'][0]['status'] == 'matched'
     for call in api.records.query.call_args_list:
         days, seconds, end = re.search(r'\[(\d+)d(?:(\d+)s)?\] @ ([\d.]+)', call.args[0]).groups()
@@ -148,10 +149,10 @@ def test_creation_window_on_openai_matcher(api, monkeypatch, open_invitation, cr
 
 
 @pytest.mark.parametrize('created', [None, '2026-09-01T00:00:00Z'])
-def test_history_default_uses_channel_creation_or_one_year(api, created):
+async def test_history_default_uses_channel_creation_or_one_year(api, created):
     api.catalog_rows[0]['metadata'] = {'created_at': created}
     end = datetime(2026, 11, 12, tzinfo=timezone.utc)
-    invitations._history(api, OWN, OUT, end=end)
+    await invitations._history(as_async(api), OWN, OUT, end=end)
     query = api.records.query.call_args.args[0]
     days, seconds, stamp = re.search(r'\[(\d+)d(?:(\d+)s)?\] @ ([\d.]+)', query).groups()
     start = datetime.fromtimestamp(float(stamp), timezone.utc) - timedelta(days=int(days), seconds=int(seconds or 0))
@@ -160,34 +161,34 @@ def test_history_default_uses_channel_creation_or_one_year(api, created):
 
 
 @pytest.mark.parametrize('created', ['invalid', '2026-01-01T00:00:00', '2099-01-01T00:00:00Z'])
-def test_invalid_creation_timestamp_does_not_expand_history(api, created):
+async def test_invalid_creation_timestamp_does_not_expand_history(api, created):
     api.catalog_rows[0]['metadata'] = {'created_at': created}
-    invitations.prepare(api, OUT)
-    result = invitations.match(api)
+    await invitations.prepare(as_async(api), OUT)
+    result = await invitations.match(as_async(api))
     assert result['diagnostic']['stage'] == 'invitation_window'
     api.records.query.assert_not_called()
     api.shares.create.assert_not_called()
 
 
-def test_each_invitation_filters_its_own_window(api):
+async def test_each_invitation_filters_its_own_window(api):
     second = OUT[:-1] + '1'
     api.catalog_rows[0]['metadata'] = {'created_at': '2026-09-01T00:00:00Z'}
     api.catalog_rows.append(dict(channel(second, OWN), metadata={'created_at': '2026-11-01T00:00:00Z'}))
-    first_code = invitations.prepare(api, OUT)['code']
-    second_code = invitations.prepare(api, second)['code']
+    first_code = (await invitations.prepare(as_async(api), OUT))['code']
+    second_code = (await invitations.prepare(as_async(api), second))['code']
     handshake(api, first_code)
     api.rows[(PEER, IN)].append(dict(api.rows[(PEER, IN)][0], topic='handshake ' + second_code))
-    results = {row['data_type']: row['status'] for row in invitations.match(api)['results']}
+    results = {row['data_type']: row['status'] for row in (await invitations.match(as_async(api)))['results']}
     assert results == {OUT: 'matched', second: 'pending'}
     api.shares.create.assert_called_once()
 
 
-def test_unrelated_unnamed_direct_grant_does_not_block_matching(api):
-    code = invitations.prepare(api, OUT)['code']
+async def test_unrelated_unnamed_direct_grant_does_not_block_matching(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     api.shares.list_incoming.return_value.append(dict(incoming(),
         datashare_name=None, fulcra_data_types=['file:/shared/']))
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
 
 
 def test_sibling_mentions_ignore_unnamed_grant():
@@ -206,18 +207,18 @@ def test_sibling_mentions_ignore_unnamed_grant():
     (TimeoutError('private code and message body'), 'transport'),
     (ValueError('private code and message body'), 'validation'),
 ])
-def test_failure_diagnostics_do_not_expose_exception_data(api, caplog, failure, category):
-    invitations.prepare(api, OUT)
+async def test_failure_diagnostics_do_not_expose_exception_data(api, caplog, failure, category):
+    await invitations.prepare(as_async(api), OUT)
     api.shares.list_incoming.side_effect = failure
-    result = invitations.match(api)
+    result = await invitations.match(as_async(api))
     assert result['diagnostic'] == {'stage': 'incoming_grants', 'category': category}
     assert 'private code' not in json.dumps(result) + caplog.text
     api.shares.create.assert_not_called()
 
 
 @pytest.mark.parametrize('mode', ['missing', 'unknown', 'channel', 'owner', 'schema', 'read_failure', 'targeted'])
-def test_unsafe_evidence_never_shares(api, mode):
-    code = invitations.prepare(api, OUT)['code']
+async def test_unsafe_evidence_never_shares(api, mode):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     rows = api.rows[(PEER, IN)]
     if mode == 'missing': rows[0].pop('topic')
@@ -233,7 +234,7 @@ def test_unsafe_evidence_never_shares(api, mode):
     if mode == 'schema': api.catalog.schema.return_value = {}
     if mode == 'read_failure': api.shares.list_incoming.side_effect = TimeoutError
     if mode == 'targeted': api.shares.list_outgoing.return_value = [dict(share_all_data=False, fulcra_data_types=[OUT])]
-    assert not any(r['status'] == 'matched' for r in invitations.match(api)['results'])
+    assert not any(r['status'] == 'matched' for r in (await invitations.match(as_async(api)))['results'])
     api.shares.create.assert_not_called()
 
 
@@ -246,32 +247,32 @@ def test_unsafe_evidence_never_shares(api, mode):
     {'share_all_data': True},
 
 ])
-def test_incoming_grant_must_remain_narrow_and_direct(api, change):
-    code = invitations.prepare(api, OUT)['code']
+async def test_incoming_grant_must_remain_narrow_and_direct(api, change):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     api.shares.list_incoming.return_value = [dict(incoming(), **change)]
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     api.shares.create.assert_not_called()
 
 
 @pytest.mark.parametrize('stamp', [None, 'private body', '2026-10-01T00:00:00'])
-def test_invalid_record_timestamp_fails_closed(api, stamp):
-    code = invitations.prepare(api, OUT)['code']
+async def test_invalid_record_timestamp_fails_closed(api, stamp):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     handshake(api, code)
     api.rows[(PEER, IN)][0]['start_time'] = stamp
-    result = invitations.match(api)
+    result = await invitations.match(as_async(api))
     assert result['status'] == 'unavailable'
     assert result['diagnostic']['stage'] == 'handshake_timestamps'
     assert 'private body' not in json.dumps(result)
     api.shares.create.assert_not_called()
 
 
-def test_http_history_failure_is_sanitized_and_preserves_prepared_consent(api, caplog):
+async def test_http_history_failure_is_sanitized_and_preserves_prepared_consent(api, caplog):
     from fulcra_api.exceptions import FulcraAPIError
-    code = invitations.prepare(api, OUT)['code']
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     api.records.query.side_effect = FulcraAPIError(422, 'private body ' + code,
         body='private body ' + code, url='https://invalid/' + code)
-    result = invitations.match(api)
+    result = await invitations.match(as_async(api))
     assert result['diagnostic'] == dict(stage='handshake_history', category='http', http_status=422)
     assert code not in json.dumps(result) + caplog.text
     assert 'private body' not in json.dumps(result) + caplog.text
@@ -279,70 +280,70 @@ def test_http_history_failure_is_sanitized_and_preserves_prepared_consent(api, c
     api.shares.create.assert_not_called()
 
 
-def test_consumed_code_cannot_expand_audience_after_uncertain_write(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
+async def test_consumed_code_cannot_expand_audience_after_uncertain_write(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
     api.shares.create.side_effect = TimeoutError
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     api.catalog_rows.append(channel(IN, OTHER)); api.shares.list_incoming.return_value = [incoming(OTHER)]
     handshake(api, code, OTHER)
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     assert api.shares.create.call_count == 1
 
 
-def test_unverified_share_is_pending_and_not_retried(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
+async def test_unverified_share_is_pending_and_not_retried(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
     api.shares.create.side_effect = lambda **kw: {}
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     api.shares.create.assert_called_once()
 
 
-def test_codes_are_unique_and_collision_fails_closed(api, monkeypatch):
-    code = invitations.prepare(api, OUT)['code']
+async def test_codes_are_unique_and_collision_fails_closed(api, monkeypatch):
+    code = (await invitations.prepare(as_async(api), OUT))['code']
     second = OUT[:-1] + '1'
     api.catalog_rows.append(channel(second, OWN))
     with monkeypatch.context() as patch:
         patch.setattr(invitations.secrets, 'token_hex', lambda size: code)
         with pytest.raises(ValueError, match='collision'):
-            invitations.prepare(api, second)
-    assert invitations.prepare(api, second)['code'] != code
+            await invitations.prepare(as_async(api), second)
+    assert (await invitations.prepare(as_async(api), second))['code'] != code
 
 
-def test_duplicate_stored_code_fails_closed(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
+async def test_duplicate_stored_code_fails_closed(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
     api.catalog_rows.append(dict(api.catalog_rows[0], id=OUT[:-1] + '1'))
-    assert invitations.match(api)['status'] == 'unavailable'
+    assert (await invitations.match(as_async(api)))['status'] == 'unavailable'
     api.shares.create.assert_not_called()
 
 
-def test_revalidation_detects_removed_incoming_grant_before_write(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
+async def test_revalidation_detects_removed_incoming_grant_before_write(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
     api.shares.list_incoming.side_effect = [[incoming()], []]
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     api.shares.create.assert_not_called()
 
 
-def test_completed_code_never_reshares_after_grant_revocation(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+async def test_completed_code_never_reshares_after_grant_revocation(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
     api.shares.list_outgoing.return_value = []
-    assert invitations.match(api)['results'] == []
+    assert (await invitations.match(as_async(api)))['results'] == []
     api.shares.create.assert_called_once()
 
 
-def test_existing_same_peer_channel_is_not_the_prepared_outbox(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
+async def test_existing_same_peer_channel_is_not_the_prepared_outbox(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
     api.shares.create(datashare_name='connect-our-agents existing',
                          fulcra_data_types=[OUT[:-1] + '1'], allowed_user_ids=[PEER])
     api.shares.create.reset_mock()
-    assert invitations.match(api)['results'][0]['status'] == 'matched'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
     assert api.shares.create.call_args.kwargs['fulcra_data_types'] == [OUT]
 
 
-def test_failed_storage_readback_never_shares(api):
-    code = invitations.prepare(api, OUT)['code']; handshake(api, code)
+async def test_failed_storage_readback_never_shares(api):
+    code = (await invitations.prepare(as_async(api), OUT))['code']; handshake(api, code)
     api.data_types.update.side_effect = lambda *args: None
-    assert invitations.match(api)['results'][0]['status'] == 'pending'
+    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'pending'
     api.shares.create.assert_not_called()
 
 
@@ -376,8 +377,8 @@ def creating(api):
     return api
 
 
-def test_create_labels_new_outbox_and_prepares_unshared_code(creating):
-    result = invitations.create(creating, 'Leif', 'Lucian')
+async def test_create_labels_new_outbox_and_prepares_unshared_code(creating):
+    result = await invitations.create(as_async(creating), 'Leif', 'Lucian')
     assert result['data_type'] == NEW and result['identifier'] == "Lucian's agent"
     assert result['topic'] == 'handshake ' + result['code'] and result['shared_with'] is None
     entry = next(e for e in creating.catalog_rows if e['id'] == NEW)
@@ -386,12 +387,12 @@ def test_create_labels_new_outbox_and_prepares_unshared_code(creating):
     creating.shares.create.assert_not_called()
 
 
-def test_known_recipient_is_shared_up_front_and_handshake_completes(creating):
-    result = invitations.create(creating, 'Leif', 'Lucian', PEER)
+async def test_known_recipient_is_shared_up_front_and_handshake_completes(creating):
+    result = await invitations.create(as_async(creating), 'Leif', 'Lucian', PEER)
     creating.shares.create.assert_called_once()
     assert creating.shares.create.call_args.kwargs['allowed_user_ids'] == [PEER]
     handshake(creating, result['code'])
-    matched = [r for r in invitations.match(creating)['results'] if r['data_type'] == NEW][0]
+    matched = [r for r in (await invitations.match(as_async(creating)))['results'] if r['data_type'] == NEW][0]
     assert matched['status'] == 'matched' and creating.shares.create.call_count == 1
 
 
@@ -441,8 +442,8 @@ async def test_create_public_error_can_follow_creation(creating, monkeypatch):
     creating.shares.create.assert_not_called()
 
 
-def test_create_rejects_bad_recipient_id_before_writing(creating):
+async def test_create_rejects_bad_recipient_id_before_writing(creating):
     for bad in ('not-a-uuid', OWN):
         with pytest.raises(ValueError):
-            invitations.create(creating, 'Leif', 'Lucian', bad)
+            await invitations.create(as_async(creating), 'Leif', 'Lucian', bad)
     creating.create_data_type.assert_not_called()
