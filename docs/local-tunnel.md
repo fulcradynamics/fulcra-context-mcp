@@ -82,13 +82,15 @@ select the tunnel, and select no MCP authentication for this stdio setup. Access
 is controlled by the tunnel; Fulcra authentication is already local. Copy the
 registered MCP app's `asdk_app_…` ID, not the tunnel or wrapper plugin ID.
 
-Use that app ID with the plugin's
-[registered test builder](https://github.com/fulcradynamics/fulcra-openai-plugin/blob/main/docs/testing.md#registered-test-variants).
-The registered-only ZIP must omit the portable production connection.
 Refresh discovery and use a fresh conversation after changing the server.
 Verify `get_user_info` identifies the intended test account, then open Agents I
 Know. Automated stdio tests use a synthetic backend; actual tunnel connectivity
 and native ChatGPT rendering require this separate acceptance check.
+
+Fulcra maintainers who also want to test the plugin's skills against this server
+can use that app ID with the registered test builder in the private
+`fulcradynamics/fulcra-openai-plugin` repository (`docs/testing.md`). The
+registered-only ZIP must omit the portable production connection.
 
 Secure tunnels are for private testing, not public plugin distribution. Production
 retains hosted OAuth and a stable public HTTPS endpoint. See OpenAI's
