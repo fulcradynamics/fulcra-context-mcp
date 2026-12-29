@@ -456,9 +456,9 @@ async def test_create_rejects_bad_recipient_id_before_writing(creating):
 async def test_malformed_invitation_does_not_block_others_and_is_not_replaced(api, saved):
     bad = 'Event/00000000-0000-4000-8000-000000000030'
     api.catalog_rows.append(dict(channel(bad, OWN), description='Agent contact channel ' + saved))
-    code = (await invitations.prepare(as_async(api), OUT))['code']
+    code = (await invitations.prepare(api, OUT))['code']
     handshake(api, code)
-    assert (await invitations.match(as_async(api)))['results'][0]['status'] == 'matched'
+    assert (await invitations.match(api))['results'][0]['status'] == 'matched'
     with pytest.raises(ValueError):
-        await invitations.prepare(as_async(api), bad)
+        await invitations.prepare(api, bad)
     assert api.catalog_rows[-1]['description'] == 'Agent contact channel ' + saved
