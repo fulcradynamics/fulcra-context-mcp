@@ -10,6 +10,7 @@ import json
 import re
 import time
 import urllib.parse
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -86,15 +87,20 @@ async def test_401_metadata_identifies_requested_endpoint(path):
 # --- login --------------------------------------------------------------------
 
 
+def proxy_browser(proxy) -> httpx.AsyncClient:
+    routes = proxy.get_routes(mcp_path="/")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=Starlette(routes=routes)), base_url=ORIGIN)
+
+
 @pytest.fixture
-async def login_proxy():
-    """A provider that sends the user straight to Auth0 (no consent page),
-    with one registered client."""
-    proxy = make_test_provider(ORIGIN, oauth_consent="never")
+async def login_proxy(monkeypatch):
+    """A hosted provider with a native client and a stale deployment setting."""
+    monkeypatch.setenv("OAUTH_CONSENT", "never")
+    proxy = make_test_provider(ORIGIN)
     proxy.set_mcp_path("/")
     client = OAuthClientInformationFull(
         client_id="client-1",
-        redirect_uris=["https://client.example/cb"],
+        redirect_uris=["http://127.0.0.1:8765/cb"],
         token_endpoint_auth_method="none",
     )
     await proxy.register_client(client)
@@ -106,16 +112,31 @@ def authorize_params(resource: str | None = None) -> AuthorizationParams:
         state="client-state",
         scopes=["openid", "profile"],
         code_challenge="x" * 43,
-        redirect_uri="https://client.example/cb",
+        redirect_uri="http://127.0.0.1:8765/cb",
         redirect_uri_provided_explicitly=True,
         resource=resource,
     )
 
 
-async def test_login_goes_to_auth0_for_a_refreshable_fulcra_api_token(login_proxy):
+async def submit_consent(browser: httpx.AsyncClient, url: str, action: str, redirect_uri: str) -> str:
+    """Use the rendered form and the cookies issued to this browser."""
+    assert url.startswith(f"{ORIGIN}/consent?")
+    page = await browser.get(url)
+    assert page.status_code == 200
+    assert redirect_uri in page.text
+    fields = dict(re.findall(r'type="hidden" name="([^"]+)" value="([^"]+)"', page.text))
+    response = await browser.post(url, data={**fields, "action": action})
+    assert response.is_redirect
+    return response.headers["location"]
+
+
+async def test_approved_login_goes_to_auth0_for_a_refreshable_fulcra_api_token(login_proxy):
     proxy, client = login_proxy
 
-    url = await proxy.authorize(client, authorize_params())
+    params = authorize_params()
+    consent = await proxy.authorize(client, params)
+    async with proxy_browser(proxy) as browser:
+        url = await submit_consent(browser, consent, "approve", str(params.redirect_uri))
 
     assert url.startswith("https://auth.example/authorize?")
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
@@ -130,13 +151,72 @@ async def test_login_goes_to_auth0_for_a_refreshable_fulcra_api_token(login_prox
     assert "resource" not in query
 
 
-@pytest.mark.parametrize("mount", ["/", "/mcp", "/openai/mcp", "/claude/mcp", "/hermes/mcp"])
-async def test_a_resource_naming_any_endpoint_is_accepted(login_proxy, mount):
+@pytest.mark.parametrize("mount", MOUNTS)
+async def test_new_client_can_be_denied_on_every_endpoint(mount):
+    redirect_uri = "https://client.example/cb"
+    async with http_client() as browser:
+        registration = await browser.post("/register", json={
+            "client_name": "Example app",
+            "application_type": "web",
+            "redirect_uris": [redirect_uri],
+            "token_endpoint_auth_method": "none",
+        })
+        assert registration.status_code == 201
+        response = await browser.get(f"{mount}/authorize", params={
+            "client_id": registration.json()["client_id"],
+            "response_type": "code",
+            "scope": "openid",
+            "state": "client-state",
+            "redirect_uri": redirect_uri,
+            "resource": f"{ORIGIN}{mount or '/'}",
+            "code_challenge": "x" * 43,
+            "code_challenge_method": "S256",
+        })
+        assert response.is_redirect
+        denied = await submit_consent(browser, response.headers["location"], "deny", redirect_uri)
+
+    assert denied.startswith(f"{redirect_uri}?")
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(denied).query)
+    assert query["error"] == ["access_denied"]
+    assert query["state"] == ["client-state"]
+    assert "code" not in query and "access_token" not in query
+
+
+async def test_only_the_approving_browser_can_finish_login(login_proxy, monkeypatch):
     proxy, client = login_proxy
+    upstream = AsyncMock()
+    upstream.fetch_token.return_value = {"access_token": "auth0-access", "expires_in": 3600}
+    monkeypatch.setattr(proxy, "_create_upstream_oauth_client", lambda: upstream)
+    params = authorize_params()
+    async with proxy_browser(proxy) as browser, proxy_browser(proxy) as other:
+        consent = await proxy.authorize(client, params)
+        url = await submit_consent(browser, consent, "approve", str(params.redirect_uri))
+        state = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["state"][0]
+        callback = {"state": state, "code": "auth0-code"}
+        refused = await other.get("/callback", params=callback)
+        assert refused.status_code == 403
+        upstream.fetch_token.assert_not_awaited()
 
-    url = await proxy.authorize(client, authorize_params(resource=f"{ORIGIN}{mount}"))
+        accepted = await browser.get("/callback", params=callback)
+        assert accepted.is_redirect
+        location = accepted.headers["location"]
+        assert location.startswith(f"{params.redirect_uri}?")
+        assert "code" in urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
+        upstream.fetch_token.assert_awaited_once()
 
-    assert url.startswith("https://auth.example/authorize?")
+
+async def test_repeat_login_in_the_same_browser_requires_fresh_consent(login_proxy):
+    proxy, client = login_proxy
+    params = authorize_params()
+    async with proxy_browser(proxy) as browser:
+        consent = await proxy.authorize(client, params)
+        await submit_consent(browser, consent, "approve", str(params.redirect_uri))
+
+        # A direct navigation in the same browser would be silent in remember mode.
+        again = await proxy.authorize(client, params)
+        page = await browser.get(again, headers={"Sec-Fetch-Site": "none"})
+        assert page.status_code == 200
+        assert str(params.redirect_uri) in page.text
 
 
 async def test_a_resource_on_another_server_is_refused(login_proxy):
@@ -365,7 +445,7 @@ def file_proxy(tmp_path):
     """A provider keeping state on disk under tmp_path, with one client
     registered by the previous provider."""
     (tmp_path / f"{LEGACY_CLIENT_ID}.json").write_text(json.dumps(legacy_client_record()))
-    proxy = make_test_provider(ORIGIN, oauth_consent="never", oauth_storage="file", state_path=tmp_path)
+    proxy = make_test_provider(ORIGIN, oauth_storage="file", state_path=tmp_path)
     proxy.set_mcp_path("/")
     return proxy
 
@@ -384,7 +464,9 @@ async def test_a_client_registered_by_the_old_provider_can_sign_in(file_proxy):
     client = await file_proxy.get_client(LEGACY_CLIENT_ID)
     params = authorize_params().model_copy(update={"redirect_uri": LEGACY_REDIRECT})
 
-    url = await file_proxy.authorize(client, params)
+    consent = await file_proxy.authorize(client, params)
+    async with proxy_browser(file_proxy) as browser:
+        url = await submit_consent(browser, consent, "approve", LEGACY_REDIRECT)
 
     assert url.startswith("https://auth.example/authorize?")
 
@@ -394,8 +476,7 @@ async def test_a_client_registered_by_the_old_provider_can_sign_in(file_proxy):
     ("wrong-secret", "invalid_client"),
 ])
 async def test_a_client_registered_by_the_old_provider_authenticates_with_its_secret(file_proxy, secret, error):
-    token_app = Starlette(routes=file_proxy.get_routes(mcp_path="/"))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=token_app), base_url=ORIGIN) as client:
+    async with proxy_browser(file_proxy) as client:
         response = await client.post("/token", data={
             "grant_type": "authorization_code",
             "code": "no-such-code",
