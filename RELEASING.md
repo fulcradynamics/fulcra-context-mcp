@@ -4,6 +4,14 @@ A version-bump PR merged to `main` publishes the package to PyPI and the
 [official MCP Registry](https://registry.modelcontextprotocol.io)
 (`com.fulcradynamics/context`). Hosted deployment is separate.
 
+## 1.22.2 release notes
+
+- One malformed data type no longer blocks invitations for the whole account. Saved
+  invitations with wrong value types or a code shared with another channel are
+  skipped; matching skips a missing or archived incoming channel and records without
+  a valid timestamp; acceptance ignores channels with malformed connection details.
+  Read failures still stop matching.
+
 ## 1.22.1 release notes
 
 - A malformed saved invitation no longer blocks the account's other invitations.
