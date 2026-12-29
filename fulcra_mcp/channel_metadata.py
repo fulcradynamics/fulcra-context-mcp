@@ -47,8 +47,8 @@ def write_metadata(description, metadata):
     return updated
 
 
-def save_metadata(api, own, data_type, metadata, expected=None):
-    entry = channel_entry(api, own, data_type)
+async def save_metadata(api, own, data_type, metadata, expected=None):
+    entry = await channel_entry(api, own, data_type)
     if api.get_fulcra_userid() != own or not entry.get('recordable'):
         raise ValueError('Owned recordable channel required.')
     description = entry.get('description') or ''
@@ -56,8 +56,8 @@ def save_metadata(api, own, data_type, metadata, expected=None):
         raise ValueError('Channel metadata changed; reload before writing.')
     updated = write_metadata(description, metadata)
     if updated != description:
-        api.update_data_type('Event', data_type.split('/')[1], {'description': updated})
-    if channel_entry(api, own, data_type).get('description') != updated:
+        await api.data_types.update('Event', data_type.split('/')[1], {'description': updated})
+    if (await channel_entry(api, own, data_type)).get('description') != updated:
         raise ValueError('Channel metadata save not verified.')
 
 
@@ -69,14 +69,14 @@ def add_peer(metadata, peer, incoming):
     metadata['version'] = 1
 
 
-def save_peer(api, own, outbox, peer, incoming):
+async def save_peer(api, own, outbox, peer, incoming):
     # Explicit decisions need exact ownership, not invitation protocol evidence.
     if own == peer or not _uuid(peer):
         raise ValueError('Distinct exact peer required.')
     if any(not re.fullmatch('Event/' + UUID_PATTERN, channel) for channel in (outbox, incoming)):
         raise ValueError('Exact Event channel references required.')
-    channel_entry(api, peer, incoming)
-    metadata = parse_metadata(channel_entry(api, own, outbox).get('description'))
+    await channel_entry(api, peer, incoming)
+    metadata = parse_metadata((await channel_entry(api, own, outbox)).get('description'))
     expected = json.loads(json.dumps(metadata))
     add_peer(metadata, peer, incoming)
-    save_metadata(api, own, outbox, metadata, expected)
+    await save_metadata(api, own, outbox, metadata, expected)

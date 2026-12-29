@@ -32,16 +32,16 @@ MESSAGE = {"sender": "alice-claude", "kind": "message", "body": "hi"}
 
 
 def _own_channel(fake_fulcra, type_id=CHANNEL, owner=FAKE_USER_ID, api_version="v1"):
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": type_id, "api_version": api_version, "recordable": True, "fulcra_userid": owner}
     ]
-    fake_fulcra.v1_catalog_schema.return_value = CHANNEL_SCHEMA
-    fake_fulcra.validate_records.return_value = []
-    fake_fulcra.record_data_type.return_value = {"upload_id": "up-1"}
+    fake_fulcra.catalog.schema.return_value = CHANNEL_SCHEMA
+    fake_fulcra.records.validate.return_value = []
+    fake_fulcra.records.upload.return_value = {"upload_id": "up-1"}
 
 
 def _uploaded(fake_fulcra) -> tuple[str, list[dict], str]:
-    (target, records, version), _ = fake_fulcra.record_data_type.call_args
+    (target, records, version), _ = fake_fulcra.records.upload.call_args
     return target, records, version
 
 
@@ -91,7 +91,7 @@ async def test_record_data_refuses_a_malformed_record_id(call, fake_fulcra):
     )
 
     assert text.startswith("record_id must be a UUID")
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_record_id_is_only_for_v1_types(call, fake_fulcra):
@@ -103,7 +103,7 @@ async def test_record_id_is_only_for_v1_types(call, fake_fulcra):
     )
 
     assert text.startswith("record_id applies only to v1 data types")
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_fields_point_to_record_id_for_the_id(call, fake_fulcra):
@@ -132,7 +132,7 @@ async def test_delete_records_sends_a_deletion_for_each_record(call, fake_fulcra
         {"record_id": ID_A, "data_type": "Event"},
         {"record_id": ID_B, "data_type": "Event"},
     ]
-    fake_fulcra.validate_records.assert_called_once_with("DeletedRecord", deletions, "v1")
+    fake_fulcra.records.validate.assert_called_once_with("DeletedRecord", deletions, "v1")
     assert text.startswith(f"Deleting 2 records from {CHANNEL} (upload ID up-1)")
 
 
@@ -150,7 +150,7 @@ async def test_delete_records_refuses_bad_ids(call, fake_fulcra, record_ids, exp
     text = await call("delete_records", {"data_type": CHANNEL, "record_ids": record_ids})
 
     assert text.startswith(expected)
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_delete_records_refuses_another_users_type(call, fake_fulcra):
@@ -160,7 +160,7 @@ async def test_delete_records_refuses_another_users_type(call, fake_fulcra):
     text = await call("delete_records", {"data_type": THEIR_CHANNEL, "record_ids": [ID_A]})
 
     assert "records can only be deleted from your own types" in text
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_delete_records_is_for_v1_types(call, fake_fulcra):
@@ -171,11 +171,11 @@ async def test_delete_records_is_for_v1_types(call, fake_fulcra):
     )
 
     assert text.startswith("delete_records works on recordable v1 data types")
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_delete_records_unknown_type(call, fake_fulcra):
-    fake_fulcra.v1_catalog.side_effect = http_error(404, b'{"detail": "Type not found"}')
+    fake_fulcra.catalog.list.side_effect = http_error(404, b'{"detail": "Type not found"}')
 
     text = await call("delete_records", {"data_type": CHANNEL, "record_ids": [ID_A]})
 
@@ -188,7 +188,7 @@ GRANT = "c0ffee00-0000-4000-8000-000000000001"
 
 
 def _incoming(fake_fulcra, grant_type="user", **extra):
-    fake_fulcra.get_shared_datasets.return_value = [
+    fake_fulcra.shares.list_incoming.return_value = [
         {"grant_type": "self", "grant_id": None, "sharing_fulcra_userid": FAKE_USER_ID},
         {
             "grant_type": grant_type,
@@ -204,44 +204,44 @@ def _incoming(fake_fulcra, grant_type="user", **extra):
 
 async def test_delete_share_gives_up_a_direct_incoming_share(call, fake_fulcra):
     _incoming(fake_fulcra)
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
 
     text = await call("delete_share", {"share_id": GRANT.upper()})
 
-    fake_fulcra.delete_dataset_permission.assert_called_once_with(GRANT)
-    fake_fulcra.delete_datashare.assert_not_called()
+    fake_fulcra.shares.leave.assert_called_once_with(GRANT)
+    fake_fulcra.shares.delete.assert_not_called()
     assert "from Bob" in text and "no longer has access" in text
 
 
 async def test_delete_share_accepts_the_other_users_datashare_id(call, fake_fulcra):
     _incoming(fake_fulcra, datashare_id="d-bob-1")
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
 
     await call("delete_share", {"share_id": "d-bob-1"})
 
-    fake_fulcra.delete_dataset_permission.assert_called_once_with(GRANT)
+    fake_fulcra.shares.leave.assert_called_once_with(GRANT)
 
 
 async def test_delete_share_refuses_an_incoming_group_share(call, fake_fulcra):
     _incoming(fake_fulcra, grant_type="group", group_id="g-1")
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
 
     text = await call("delete_share", {"share_id": GRANT})
 
     assert "group g-1" in text and "leave_group" in text
-    fake_fulcra.delete_dataset_permission.assert_not_called()
+    fake_fulcra.shares.leave.assert_not_called()
 
 
 @pytest.mark.parametrize("share_id", ["not-a-share", ID_A])
 async def test_delete_share_refuses_unknown_ids(call, fake_fulcra, share_id):
     _incoming(fake_fulcra)
-    fake_fulcra.get_datashares.return_value = []
+    fake_fulcra.shares.list_outgoing.return_value = []
 
     text = await call("delete_share", {"share_id": share_id})
 
     assert text.startswith("No share found with ID")
-    fake_fulcra.delete_dataset_permission.assert_not_called()
-    fake_fulcra.delete_datashare.assert_not_called()
+    fake_fulcra.shares.leave.assert_not_called()
+    fake_fulcra.shares.delete.assert_not_called()
 
 
 async def test_leave_share_is_gone(call):
@@ -253,12 +253,12 @@ async def test_leave_share_is_gone(call):
 
 
 def _not_found(fake_fulcra):
-    fake_fulcra.resolve_data_type.side_effect = ValueError("Type not found")
+    fake_fulcra.catalog.resolve.side_effect = ValueError("Type not found")
 
 
 async def test_get_records_when_they_no_longer_share_anything(call, fake_fulcra):
     _not_found(fake_fulcra)
-    fake_fulcra.get_shared_datasets.return_value = []
+    fake_fulcra.shares.list_incoming.return_value = []
 
     text = await call(
         "get_records",
@@ -300,12 +300,12 @@ async def test_get_records_own_data_keeps_the_plain_message(call, fake_fulcra):
     text = await call("get_records", {"data_type": "NotAThing", "start_time": START, "end_time": END})
 
     assert text.startswith("No data type found with ID 'NotAThing'")
-    fake_fulcra.get_shared_datasets.assert_not_called()
+    fake_fulcra.shares.list_incoming.assert_not_called()
 
 
 async def test_catalog_lookup_after_the_share_ended(call, fake_fulcra):
-    fake_fulcra.v1_catalog.side_effect = http_error(404, b'{"detail": "Type not found"}')
-    fake_fulcra.get_shared_datasets.return_value = []
+    fake_fulcra.catalog.list.side_effect = http_error(404, b'{"detail": "Type not found"}')
+    fake_fulcra.shares.list_incoming.return_value = []
 
     text = await call("get_data_catalog", {"data_type": THEIR_CHANNEL, "fulcra_userid": PARTNER})
 

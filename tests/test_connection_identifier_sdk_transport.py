@@ -1,15 +1,12 @@
 """Real authenticated SDK transport, synthetic HTTP only; no live account."""
 from copy import deepcopy
-from datetime import datetime, timedelta
-from email.message import Message
-from io import BytesIO
 import json
-from urllib.error import HTTPError
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs
 
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
+import httpx
 import pytest
+
+from conftest import SYNTHETIC_TOKEN, real_sdk, serving
 
 from fulcra_mcp import tools
 from fulcra_mcp.contact_identifier import write_contact_identifier
@@ -21,8 +18,7 @@ FIELDS = ('name', 'description', 'annotation_type', 'spec', 'measurement_spec', 
 
 @pytest.fixture
 def backend(monkeypatch):
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': 'own'})
     original = {'id': TYPE_ID.split('/')[1], 'fulcra_userid': 'own',
                 'name': 'Mesh Outbox — peer', 'description': 'Keep prose\n  exactly.',
@@ -33,15 +29,15 @@ def backend(monkeypatch):
     state = {'row': deepcopy(original), 'original': original, 'calls': [], 'persist': True, 'mutation': {}}
 
     def transport(req):
-        path = urlparse(req.full_url).path
-        method = req.get_method()
-        body = json.loads(req.data) if req.data is not None else None
-        assert req.get_header('Authorization') == 'Bearer synthetic'
+        path = req.url.path
+        method = req.method
+        body = json.loads(req.content) if req.content else None
+        assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
         state['calls'].append((method, path, body))
         if path == '/data/v1/catalog':
             assert method == 'GET'
-            assert parse_qs(urlparse(req.full_url).query) == {'data_type': [TYPE_ID], 'fulcra_userid': ['own']}
-            return BytesIO(json.dumps([{**original, 'description': state['row'].get('description'), 'id': TYPE_ID}]).encode())
+            assert parse_qs(req.url.query.decode()) == {'data_type': [TYPE_ID], 'fulcra_userid': ['own']}
+            return httpx.Response(200, json=[{**original, 'description': state['row'].get('description'), 'id': TYPE_ID}])
         assert path == PATH
         if method == 'PUT':
             expected = {key: original[key] for key in FIELDS}
@@ -50,9 +46,7 @@ def backend(monkeypatch):
             if state['persist']:
                 state['row'].update(deepcopy(body))
             state['row'].update(state['mutation'])
-            headers = Message()
-            headers['Location'] = PATH
-            raise HTTPError(req.full_url, 303, 'See Other', headers, None)
+            return httpx.Response(303, headers={'Location': PATH})
         assert method == 'GET' and body is None
         reads = sum(m == 'GET' and p == PATH for m, p, _ in state['calls'])
         if reads == 3:
@@ -60,31 +54,30 @@ def backend(monkeypatch):
         if reads > 1 and state.get('missing_readback'):
             state['row'].pop(state['missing_readback'], None)
         if 'raw_response' in state:
-            return BytesIO(state['raw_response'])
-        return BytesIO(json.dumps(state['row']).encode())
+            return httpx.Response(200, content=state['raw_response'])
+        return httpx.Response(200, json=state['row'])
 
-    monkeypatch.setattr('urllib.request.urlopen', transport)
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     return state
 
 
-def test_real_sdk_preservation_redirect_independent_readback_and_noop(backend):
-    result = json.loads(tools.set_contact_identifier(TYPE_ID, 'Travel'))
+async def test_real_sdk_preservation_redirect_independent_readback_and_noop(backend):
+    result = json.loads(await tools.set_contact_identifier(TYPE_ID, 'Travel'))
     assert result == {'data_type': TYPE_ID, 'fulcra_userid': 'own', 'identifier': 'Travel', 'changed': True, 'verified': True}
     assert [(m, p) for m, p, _ in backend['calls']] == [
         ('GET', '/data/v1/catalog'), ('GET', PATH), ('PUT', PATH),
         ('GET', PATH), ('GET', PATH), ('GET', '/data/v1/catalog')]
     assert backend['row'] == {**backend['original'], 'description': write_contact_identifier(backend['original']['description'], 'Travel')}
     backend['calls'].clear()
-    assert json.loads(tools.set_contact_identifier(TYPE_ID, 'Travel'))['changed'] is False
+    assert json.loads(await tools.set_contact_identifier(TYPE_ID, 'Travel'))['changed'] is False
     assert [(m, p) for m, p, _ in backend['calls']] == [
         ('GET', '/data/v1/catalog'), ('GET', PATH), ('GET', PATH), ('GET', '/data/v1/catalog')]
 
 
 @pytest.mark.parametrize('field', ['id', 'fulcra_userid', *FIELDS])
-def test_missing_metadata_no_write(backend, field):
+async def test_missing_metadata_no_write(backend, field):
     del backend['row'][field]
-    result = tools.set_contact_identifier(TYPE_ID, 'Travel')
+    result = await tools.set_contact_identifier(TYPE_ID, 'Travel')
     assert 'verified' not in result
     assert all(m == 'GET' for m, _, _ in backend['calls'])
 
@@ -95,9 +88,9 @@ def test_missing_metadata_no_write(backend, field):
     {'spec': []}, {'measurement_spec': {}}, {'deleted_at': '2026-01-01'},
     {'description': '[mesh_identifier: bad]'},
 ])
-def test_invalid_raw_metadata_no_write(backend, change):
+async def test_invalid_raw_metadata_no_write(backend, change):
     backend['row'].update(change)
-    result = tools.set_contact_identifier(TYPE_ID, 'Travel')
+    result = await tools.set_contact_identifier(TYPE_ID, 'Travel')
     assert 'verified' not in result
     assert all(m == 'GET' for m, _, _ in backend['calls'])
 
@@ -107,35 +100,35 @@ def test_invalid_raw_metadata_no_write(backend, change):
     {'name': 'Mesh Outbox renamed'}, {'tags': []}, {'spec': None},
     {'measurement_spec': {}}, {'description': '[mesh_identifier: "Wrong"]'},
 ])
-def test_readback_mismatch_never_success(backend, change):
+async def test_readback_mismatch_never_success(backend, change):
     backend['mutation'] = change
-    assert 'Could not verify' in tools.set_contact_identifier(TYPE_ID, 'Travel')
+    assert 'Could not verify' in await tools.set_contact_identifier(TYPE_ID, 'Travel')
 
 
-def test_stale_readback(backend):
+async def test_stale_readback(backend):
     backend['persist'] = False
-    assert 'Could not verify' in tools.set_contact_identifier(TYPE_ID, 'Travel')
+    assert 'Could not verify' in await tools.set_contact_identifier(TYPE_ID, 'Travel')
 
 
 @pytest.mark.parametrize('value', [TYPE_ID.upper(), 'MomentAnnotation/' + TYPE_ID.split('/')[1].upper(), TYPE_ID + '/..', TYPE_ID + '?x=1', TYPE_ID + '%2f', TYPE_ID + '\n'])
-def test_noncanonical_id_no_requests(backend, value):
-    assert 'exact Event/<uuid> or MomentAnnotation/<uuid>' in tools.set_contact_identifier(value, 'Travel')
+async def test_noncanonical_id_no_requests(backend, value):
+    assert 'exact Event/<uuid> or MomentAnnotation/<uuid>' in await tools.set_contact_identifier(value, 'Travel')
     assert backend['calls'] == []
 
 
-def test_redirect_success_cannot_replace_independent_verification(backend):
+async def test_redirect_success_cannot_replace_independent_verification(backend):
     backend['independent_mutation'] = {'spec': None}
-    assert 'Could not verify' in tools.set_contact_identifier(TYPE_ID, 'Travel')
+    assert 'Could not verify' in await tools.set_contact_identifier(TYPE_ID, 'Travel')
 
 
 @pytest.mark.parametrize('field', ['id', 'fulcra_userid', *FIELDS])
-def test_missing_readback_metadata(backend, field):
+async def test_missing_readback_metadata(backend, field):
     backend['missing_readback'] = field
-    assert 'Could not verify' in tools.set_contact_identifier(TYPE_ID, 'Travel')
+    assert 'Could not verify' in await tools.set_contact_identifier(TYPE_ID, 'Travel')
 
 
 @pytest.mark.parametrize('response', [b'null', b'[]', b'not json', b'{}'])
-def test_malformed_resource_no_write(backend, response):
+async def test_malformed_resource_no_write(backend, response):
     backend['raw_response'] = response
-    assert 'verified' not in tools.set_contact_identifier(TYPE_ID, 'Travel')
+    assert 'verified' not in await tools.set_contact_identifier(TYPE_ID, 'Travel')
     assert all(m == 'GET' for m, _, _ in backend['calls'])

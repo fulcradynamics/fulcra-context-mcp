@@ -1,15 +1,12 @@
 import json
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
-from email.message import Message
-from io import BytesIO
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
-from urllib.error import HTTPError
+from urllib.parse import parse_qs
 
+import httpx
 import pytest
-from fulcra_api.core import FulcraAPI
-from fulcra_api.credentials import FulcraCredentials
+from conftest import SYNTHETIC_TOKEN, real_sdk, serving
 from fulcra_api.connections import CHANNEL_FIELDS
 from fulcra_mcp import tools
 from fulcra_mcp.contact_status import parse_status, write_status
@@ -46,48 +43,51 @@ def test_unknown_is_not_clear(description):
 
 @pytest.fixture
 def backend(monkeypatch):
-    api = FulcraAPI(oidc_audience='https://synthetic.invalid')
-    api.fulcra_credentials = FulcraCredentials(access_token='synthetic', access_token_expiration=datetime.now() + timedelta(hours=1))
+    api = real_sdk(lambda req: transport(req))
     monkeypatch.setattr(api, 'get_token_claims', lambda: {'fulcradynamics.com/userid': OWN})
     original = dict(id=OUT, fulcra_userid=OWN, api_version='v1', recordable=True,
                     name='Connection', description=DESCRIPTION, record_spec={'type': 'event'})
     state = dict(row=deepcopy(original), original=original, writes=[], calls=[], persist=True, shares=[dict(
         id=MID, datashare_name='connect-agents-with-anyone: Test', share_all_data=False,
         fulcra_data_types=[OUT], permissions=[dict(allowed_fulcra_userid=PEER)])])
-    monkeypatch.setattr(api, 'get_datashares', lambda: state['shares'])
-    monkeypatch.setattr(api, 'v1_catalog_schema', lambda *a: state.get('schema', CHANNEL_FIELDS))
+    async def list_outgoing():
+        return state['shares']
+
+    async def schema(*args):
+        return state.get('schema', CHANNEL_FIELDS)
+
+    monkeypatch.setattr(api.shares, 'list_outgoing', list_outgoing)
+    monkeypatch.setattr(api.catalog, 'schema', schema)
     def transport(req):
-        assert req.get_header('Authorization') == 'Bearer synthetic'
-        path = urlparse(req.full_url).path
-        state['calls'].append((req.get_method(), path))
+        assert req.headers['Authorization'] == 'Bearer ' + SYNTHETIC_TOKEN
+        path = req.url.path
+        state['calls'].append((req.method, path))
         if path == '/data/v1/catalog':
-            assert req.get_method() == 'GET'
-            assert parse_qs(urlparse(req.full_url).query) == {'data_type':[OUT], 'fulcra_userid':[OWN]}
-            return BytesIO(json.dumps([state['row']]).encode())
+            assert req.method == 'GET'
+            assert parse_qs(req.url.query.decode()) == {'data_type':[OUT], 'fulcra_userid':[OWN]}
+            return httpx.Response(200, content=json.dumps([state['row']]).encode())
         assert path == '/input/v1/data_type/' + OUT
-        if req.get_method() == 'GET':
-            return BytesIO(json.dumps(state['row']).encode())
-        assert req.get_method() == 'PUT'
-        body = json.loads(req.data)
+        if req.method == 'GET':
+            return httpx.Response(200, content=json.dumps(state['row']).encode())
+        assert req.method == 'PUT'
+        body = json.loads(req.content)
         assert list(body) == ['description']
         state['writes'].append(body)
-        if state.get('denied'): raise HTTPError(req.full_url, 403, 'denied', {}, None)
+        if state.get('denied'): return httpx.Response(403)
         if state['persist']: state['row'].update(body)
         state['row'].update(state.get('mutation', {}))
-        headers = Message(); headers['Location'] = path
-        raise HTTPError(req.full_url, 303, 'See Other', headers, None)
-    monkeypatch.setattr('urllib.request.urlopen', transport)
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+        return httpx.Response(303, headers={'Location': path})
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     return state
 
 
-def assess():
-    return tools.set_contact_status(OUT, PEER, True, 'Decision needed')
+async def assess():
+    return await tools.set_contact_status(OUT, PEER, True, 'Decision needed')
 
 
-def test_real_sdk_unicode_roundtrip(backend):
+async def test_real_sdk_unicode_roundtrip(backend):
     reason = 'Awaiting user’s decision — José / 需要确认'
-    result = tools.set_contact_status(OUT, PEER, True, reason)
+    result = await tools.set_contact_status(OUT, PEER, True, reason)
     assert result['verified'] is True
     assert len(backend['writes']) == 1
     assert result['assessment']['reason'] == reason
@@ -97,9 +97,9 @@ def test_real_sdk_unicode_roundtrip(backend):
     assert remove_status(backend['row']['description']) == DESCRIPTION + '\n'
 
 
-def test_real_sdk_transport_preservation_and_independent_readback(backend):
+async def test_real_sdk_transport_preservation_and_independent_readback(backend):
     before = datetime.now(timezone.utc).replace(microsecond=0)
-    result = assess()
+    result = await assess()
     assert result['verified'] is True
     assert len(backend['writes']) == 1
     assert backend['calls'] == [('GET','/data/v1/catalog'), ('PUT','/input/v1/data_type/'+OUT),
@@ -112,28 +112,28 @@ def test_real_sdk_transport_preservation_and_independent_readback(backend):
 
 
 @pytest.mark.parametrize('change', [dict(fulcra_userid=PEER), dict(description=None), dict(recordable=False), dict(record_spec={'type':'metric'}), dict(api_version='v1alpha1'), dict(description=DESCRIPTION+'\n[contact_status: bad]')])
-def test_invalid_or_peer_metadata_never_writes(backend, change):
+async def test_invalid_or_peer_metadata_never_writes(backend, change):
     backend['row'].update(change)
-    assert (assess())['verified'] is False
+    assert (await assess())['verified'] is False
     assert not backend['writes']
 
 
-def test_schema_required_but_broad_access_does_not_block_status(backend):
+async def test_schema_required_but_broad_access_does_not_block_status(backend):
     backend['schema'] = {'properties': {}}
-    assert (assess())['verified'] is False
+    assert (await assess())['verified'] is False
     backend.pop('schema')
     backend['shares'].append(dict(share_all_data=True, fulcra_data_types=[], permissions=[]))
-    assert (assess())['verified'] is True
+    assert (await assess())['verified'] is True
     assert len(backend['writes']) == 1
 
 
 @pytest.mark.parametrize('option', [dict(persist=False), dict(mutation={'description': None}), dict(denied=True)])
-def test_unverified_or_denied_is_best_effort_no_retry(backend, option):
+async def test_unverified_or_denied_is_best_effort_no_retry(backend, option):
     backend.update(option)
-    assert (assess())['verified'] is False
+    assert (await assess())['verified'] is False
     assert len(backend['writes']) == 1
 
 
-def test_backend_updated_timestamp_does_not_prevent_verified_status(backend):
+async def test_backend_updated_timestamp_does_not_prevent_verified_status(backend):
     backend['mutation'] = {'updated_at': '2026-10-13T12:00:00Z'}
-    assert (assess())['verified'] is True
+    assert (await assess())['verified'] is True

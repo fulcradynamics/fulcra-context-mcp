@@ -1,34 +1,35 @@
 """Authorization outcomes and semantic discovery against real catalog projection."""
 import json
 from copy import deepcopy
-from urllib.error import HTTPError
+from fulcra_api.exceptions import FulcraAPIError
 
 import pytest
 from fulcra_api.connections import CHANNEL_FIELDS
 from fulcra_mcp import connection, mentions, tools
+from conftest import records_from, serving
 from test_connection_send import API, OWN, PEER, OUT, MID
 
 
 @pytest.mark.parametrize('stop', ['revoked', 'account', 'denied'])
-def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
+async def test_timeout_then_authorization_stop_is_emitted_nonretryable(monkeypatch, stop):
     api = API()
     writes = []
     def write(*args, **kwargs):
         writes.append(args)
         if stop == 'revoked':
-            api.shares = []
+            api.datashares = []
         elif stop == 'account':
             api.get_fulcra_userid = lambda: PEER
         else:
             def denied():
-                raise HTTPError('synthetic', 403, 'denied', {}, None)
+                raise FulcraAPIError(403, 'denied')
             api.get_datashares = denied
         raise TimeoutError()
     api.record_data_type = write
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     monkeypatch.setattr(connection, 'RETRY_DELAY', 0)
-    monkeypatch.setattr(connection.records, 'get_records', lambda *a, **kw: [])
-    result = tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
+    monkeypatch.setattr(API, 'records', records_from(lambda *a, **kw: []), raising=False)
+    result = await tools.send_agent_contact_message(peer_userid=PEER, outbox=OUT, sender='test', body='hello', mid=MID)
     assert result['status'] == 'uncertain'
     assert len(writes) == 1
     assert result.get('retryable') is False
@@ -67,18 +68,18 @@ def test_mentions_semantic_schema(change):
 
 
 @pytest.mark.parametrize('required', [True, False])
-def test_mentions_exact_schema_keeps_requiredness(monkeypatch, required):
+async def test_mentions_exact_schema_keeps_requiredness(monkeypatch, required):
     entry = dict(id=OUT, name='Connection', fulcra_userid=PEER, description='connect-agents-with-anyone channel')
     exact = projected(CHANNEL_FIELDS)
     if not required:
         exact.pop('required_fields')
-    def get_catalog(**kw):
+    async def get_catalog(**kw):
         return 'Available data types, grouped by compatible tool: ' + json.dumps(catalog(
             entry | exact if kw else entry))
-    def get_shares(**kw): return 'Shares: ' + json.dumps(shares())
+    async def get_shares(**kw): return 'Shares: ' + json.dumps(shares())
     monkeypatch.setattr(mentions, 'get_data_catalog', get_catalog)
     monkeypatch.setattr(mentions, 'list_shares', get_shares)
-    assert list(mentions._discover_threads()) == ([PEER] if required else [])
+    assert list(await mentions._discover_threads()) == ([PEER] if required else [])
 
 
 def test_shared_schema_and_fixture_match_real_sdk_catalog_projection():

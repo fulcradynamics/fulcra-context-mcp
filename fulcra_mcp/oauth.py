@@ -22,7 +22,7 @@ clients registered before the switch keep working and none can be lost with
 Valkey.
 
 A tool call's ``get_access_token().token`` is the user's current Auth0 access
-token; ``credentials.get_fulcra_object`` calls the Fulcra API with it. A
+token; ``credentials.get_async_fulcra_object`` calls the Fulcra API with it. A
 download or upload link acts for its login later, without an MCP token, by
 keeping the proxy's id for that login's Auth0 tokens (the "grant id") and
 looking them up with ``upstream_access_token``.

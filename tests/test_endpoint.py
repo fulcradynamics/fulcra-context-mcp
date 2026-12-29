@@ -3,8 +3,11 @@ import json
 from pathlib import Path
 
 import pytest
+from conftest import sdk_fake, serving
 from fastmcp import Client
+
 from fulcra_mcp.servers import all_servers
+
 mcp = all_servers()["fulcra"]
 openai_mcp = all_servers()["openai"]
 
@@ -37,7 +40,6 @@ async def test_fresh_factories_keep_endpoint_contracts_isolated(openai_first):
 
 @pytest.mark.parametrize('servers', [(mcp, openai_mcp), (openai_mcp, mcp)])
 async def test_share_description_is_endpoint_local(servers, monkeypatch):
-    from unittest.mock import Mock
     from fulcra_mcp import tools
 
     baseline = next(t for t in json.loads(
@@ -49,9 +51,9 @@ async def test_share_description_is_endpoint_local(servers, monkeypatch):
         "file and data tools; this share does not let them write to this account.\n"
         "Only share what the user authorized."
     )
-    api = Mock()
-    api.create_datashare.return_value = {'datashare': {'datashare_id': 'test-share'}}
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    api = sdk_fake()
+    api.shares.create.return_value = {'datashare': {'datashare_id': 'test-share'}}
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     results = []
     # Repeat discovery after both endpoints have listed and invoked the tool.
     for server in (*servers, *servers, tools.tools_mcp):
@@ -66,13 +68,13 @@ async def test_share_description_is_endpoint_local(servers, monkeypatch):
                 'file_paths': ['/shared/topic/'],
             })
             results.append(result.content)
-            api.create_datashare.assert_called_once_with(
+            api.shares.create.assert_called_once_with(
                 datashare_name='Authorized folder',
                 fulcra_data_types=['file:/shared/topic/'],
                 allowed_user_ids=['recipient'], allowed_group_ids=None,
                 share_all_data=False, time_start=None, time_end=None,
             )
-            api.reset_mock()
+            api.shares.create.reset_mock()
     assert all(result == results[0] for result in results)
 
 
@@ -91,7 +93,7 @@ async def test_standard_provider_invitation_contract():
 async def test_openai_excludes_direct_acceptance(monkeypatch):
     from fulcra_mcp import tools
 
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: pytest.fail('Excluded tool accessed account'))
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: pytest.fail('Excluded tool accessed account')))
     async with Client(openai_mcp) as client:
         result = await client.call_tool('accept_agent_invitation', {
             'inviter_userid': '00000000-0000-4000-8000-000000000001',
@@ -102,11 +104,14 @@ async def test_openai_excludes_direct_acceptance(monkeypatch):
 
 
 async def test_standard_provider_prepares_ready_to_share_invitation(monkeypatch):
+    from conftest import use_sdk_through
+    from test_invitation_lifecycle import OWN, PEER, Account
+
     from fulcra_mcp import tools
-    from test_invitation_lifecycle import Account, OWN, PEER
 
     api = Account(OWN, {})
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    use_sdk_through(api, records=False)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     async with Client(tools.tools_mcp) as client:
         result = await client.call_tool('create_agent_invitation', {
             'inviter_name': 'Alex', 'recipient_name': 'Sura', 'recipient_userid': PEER,
@@ -137,7 +142,7 @@ async def test_default_endpoint_discovery():
 async def test_capable_host_retains_resources_and_openai_is_isolated(app_capabilities, monkeypatch, caplog):
     from fulcra_mcp import tools
     from fulcra_mcp.apps import THREAD_UI_URI
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: pytest.fail('UI opening must not access accounts'))
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: pytest.fail('UI opening must not access accounts')))
     async with Client(mcp) as client:
         names = [t.name for t in await client.list_tools()]
         assert names.count('create_agent_invitation') == 1
@@ -157,13 +162,16 @@ async def test_capable_host_retains_resources_and_openai_is_isolated(app_capabil
 @pytest.mark.parametrize('path', ['/mcp', '/openai/mcp'])
 async def test_real_fastmcp_http_endpoint_discovery_and_call(tmp_path, path, mode, monkeypatch, app_capabilities):
     import httpx2
+    from conftest import use_sdk_through
     from fastmcp.client.transports import StreamableHttpTransport
-    from fulcra_mcp.http_server.asgi import app
-    from fulcra_mcp import tools
-    from test_invitation_lifecycle import Account, OWN, PEER
+    from test_invitation_lifecycle import OWN, PEER, Account
     from test_stateless import mcp_client
+
+    from fulcra_mcp import tools
+    from fulcra_mcp.http_server.asgi import app
     api = Account(OWN, {})
-    monkeypatch.setattr(tools, 'get_fulcra_object', lambda: api)
+    use_sdk_through(api, records=False)
+    monkeypatch.setattr(tools, 'get_async_fulcra_object', serving(lambda: api))
     def factory(**kwargs):
         return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), **kwargs)
     async with mcp_client(tmp_path):

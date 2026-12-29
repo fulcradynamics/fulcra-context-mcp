@@ -1,14 +1,12 @@
 """Behavioral checks for the review criteria that need a live-looking server:
 actionable error messages, input validation, and response-size guardrails."""
 
-import io
 import json
+from uuid import UUID
 
 import pytest
-from uuid import UUID
+from conftest import FAKE_USER_ID, download, http_error, serving
 from fastmcp.exceptions import ToolError
-
-from conftest import FAKE_USER_ID, http_error
 
 START = "2026-08-01T00:00:00-07:00"
 END = "2026-08-02T00:00:00-07:00"
@@ -38,7 +36,7 @@ async def test_server_error_is_actionable(call, fake_fulcra):
 
 
 async def test_auth_error_suggests_reauthentication(call, fake_fulcra):
-    fake_fulcra.get_user_info.side_effect = http_error(401)
+    fake_fulcra.user.info.side_effect = http_error(401)
     text = await call("get_user_info")
     assert "HTTP 401" in text
     assert "re-authenticate" in text
@@ -83,7 +81,7 @@ async def test_time_series_unsupported_type_points_to_get_records(call, fake_ful
 
 
 async def test_records_are_truncated_with_notice(call, fake_fulcra):
-    fake_fulcra.resolve_data_type.return_value = [
+    fake_fulcra.catalog.resolve.return_value = [
         {
             "id": "heart_rate",
             "api_version": "v0",
@@ -91,7 +89,7 @@ async def test_records_are_truncated_with_notice(call, fake_fulcra):
             "fulcra_userid": FAKE_USER_ID,
         }
     ]
-    fake_fulcra.metric_samples.return_value = [{"n": i} for i in range(2500)]
+    fake_fulcra.records.get.return_value = [{"n": i} for i in range(2500)]
     text = await call(
         "get_records",
         {"data_type": "heart_rate", "start_time": START, "end_time": END},
@@ -107,26 +105,26 @@ async def test_record_data_rejects_malformed_user_type_id(call, fake_fulcra):
         {"data_type": "MomentAnnotation/not-a-uuid", "value": "1"},
     )
     assert "<BaseType>/<UUID>" in text
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_record_data_rejects_non_recordable_type(call, fake_fulcra):
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": "heart_rate", "api_version": "v0", "recordable": False}
     ]
     text = await call("record_data", {"data_type": "heart_rate", "value": "60"})
     assert "not recordable" in text
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_archive_rejects_malformed_id(call, fake_fulcra):
     text = await call("archive_data_type", {"data_type": "garbage"})
     assert "get_data_catalog" in text
-    fake_fulcra.delete_annotation.assert_not_called()
+    fake_fulcra.data_types.delete_annotation.assert_not_called()
 
 
 async def test_archive_unknown_id_is_actionable(call, fake_fulcra):
-    fake_fulcra.delete_annotation.side_effect = http_error(403)
+    fake_fulcra.data_types.delete_annotation.side_effect = http_error(403)
     text = await call(
         "archive_data_type",
         {"data_type": "MomentAnnotation/00000000-0000-0000-0000-000000000000"},
@@ -186,29 +184,32 @@ async def test_get_calendars_is_gone(call):
 
 
 async def test_read_file_gates_binary_content(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [{"id": "f1"}]
-    fake_fulcra.download_file.return_value = io.BytesIO(b"\xff\xfe\x00binary")
+    fake_fulcra.files.resolve.return_value = [{"id": "f1"}]
+    fake_fulcra.files.download.return_value = download(b"\xff\xfe\x00binary")
     text = await call("read_file", {"path": "/img.bin"})
     assert "binary file" in text
     assert "include_binary" in text
 
 
 async def test_read_file_truncates_large_text(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.return_value = [{"id": "f1"}]
-    fake_fulcra.download_file.return_value = io.BytesIO(b"x" * 200_000)
+    fake_fulcra.files.resolve.return_value = [{"id": "f1"}]
+    response = download(b"x" * 200_000)
+    fake_fulcra.files.download.return_value = response
     text = await call("read_file", {"path": "/big.txt"})
     assert "truncated to the first 100000" in text
+    # Only the start was read; closing releases the connection for the rest.
+    assert response.closed
 
 
 async def test_read_file_missing_is_actionable(call, fake_fulcra):
-    fake_fulcra.resolve_filepath.side_effect = Exception("nope")
+    fake_fulcra.files.resolve.side_effect = Exception("nope")
     text = await call("read_file", {"path": "/missing.txt"})
     assert "No file found" in text
     assert "list_files" in text
 
 
 async def test_get_user_info_strips_intercom_token(call, fake_fulcra):
-    fake_fulcra.get_user_info.return_value = {
+    fake_fulcra.user.info.return_value = {
         "name": "Test User",
         "intercom_token": "sekrit",
     }
@@ -220,7 +221,7 @@ async def test_get_user_info_strips_intercom_token(call, fake_fulcra):
 async def test_get_user_info_leaves_out_account_and_subscription_fields(
     call, fake_fulcra
 ):
-    fake_fulcra.get_user_info.return_value = {
+    fake_fulcra.user.info.return_value = {
         "userid": "00000000-1111-4222-8333-444444444444",
         "created": "2024-08-20T19:51:09.123456Z",
         "status": "active",
@@ -337,7 +338,7 @@ async def test_create_data_type_validates_scale_labels(call, fake_fulcra):
         {"base_type": "scale", "name": "Mood", "scale_labels": ["low", "high"]},
     )
     assert "exactly 5" in text
-    fake_fulcra.create_annotation.assert_not_called()
+    fake_fulcra.data_types.create_annotation.assert_not_called()
 
 
 # --- get_records for user-defined (v1alpha1) annotation types -----------------
@@ -354,20 +355,29 @@ USER_TYPE_UUID = "6a0d0d5e-2b7a-4f5c-9c0e-3a3f1b2c4d5e"
     [("MomentAnnotation", "event"), ("NumericAnnotation", "metric")],
 )
 async def test_get_records_reads_user_defined_annotation(
-    call, fake_fulcra, base_type, record_type
+    call, monkeypatch, base_type, record_type
 ):
+    """through the real SDK: the records come from the annotation's own path"""
+    import httpx
+    from conftest import real_sdk
+
+    from fulcra_mcp import tools
+
     type_id = f"{base_type}/{USER_TYPE_UUID}"
-    fake_fulcra.resolve_data_type.return_value = [
-        {
-            "id": type_id,
-            "api_version": "v1alpha1",
-            "record_spec": {"type": record_type},
-            "fulcra_userid": FAKE_USER_ID,
-        }
-    ]
-    fake_fulcra.fulcra_v1alpha1_api_path.return_value = (
-        b'[{"value": 1, "note": "hello"}]'
-    )
+    requests = []
+
+    def api_server(request):
+        requests.append(request)
+        if request.url.path == "/data/v1/catalog":
+            return httpx.Response(200, json=[{
+                "id": type_id,
+                "api_version": "v1alpha1",
+                "record_spec": {"type": record_type},
+                "fulcra_userid": FAKE_USER_ID,
+            }])
+        return httpx.Response(200, json=[{"value": 1, "note": "hello"}])
+
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: real_sdk(api_server)))
     text = await call(
         "get_records",
         {"data_type": type_id, "start_time": START, "end_time": END},
@@ -375,14 +385,14 @@ async def test_get_records_reads_user_defined_annotation(
     payload = json.loads(text[text.index("["):])
     assert payload == [{"value": 1, "note": "hello"}]
 
-    fake_fulcra.resolve_data_type.assert_called_once_with(type_id, fulcra_userid=None)
-    (path, params), _ = fake_fulcra.fulcra_v1alpha1_api_path.call_args
-    assert path == f"{record_type}/{base_type}/{USER_TYPE_UUID}"
-    assert set(params) == {"start_time", "end_time"}
+    catalog, read = requests
+    assert dict(catalog.url.params) == {"data_type": type_id}
+    assert read.url.path.endswith(f"/{record_type}/{base_type}/{USER_TYPE_UUID}")
+    assert set(read.url.params) == {"start_time", "end_time"}
 
 
 async def test_get_records_unknown_type_is_friendly(call, fake_fulcra):
-    fake_fulcra.resolve_data_type.side_effect = ValueError("Type not found")
+    fake_fulcra.catalog.resolve.side_effect = ValueError("Type not found")
     text = await call(
         "get_records",
         {"data_type": "NotAThing", "start_time": START, "end_time": END},
@@ -424,19 +434,19 @@ METRIC_SCHEMA = _v1_schema(value={"type": "number"}, unit=_nullable({"type": "st
 
 
 def _v1_type(fake_fulcra, type_id: str, schema: dict) -> None:
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": type_id, "api_version": "v1", "recordable": True}
     ]
-    fake_fulcra.v1_catalog_schema.return_value = schema
-    fake_fulcra.validate_records.return_value = []
-    fake_fulcra.record_data_type.return_value = {"upload_id": "up-1"}
-    fake_fulcra.create_tags.return_value = [{"id": "tag-1", "name": "work"}]
+    fake_fulcra.catalog.schema.return_value = schema
+    fake_fulcra.records.validate.return_value = []
+    fake_fulcra.records.upload.return_value = {"upload_id": "up-1"}
+    fake_fulcra.tags.create_many.return_value = [{"id": "tag-1", "name": "work"}]
 
 
 def _recorded(fake_fulcra) -> tuple[str, dict, str]:
     """(target type, the record, api version) of the one upload. A v1 record's
     generated id is checked to be a UUID and left out of the returned record."""
-    (target, records, version), _ = fake_fulcra.record_data_type.call_args
+    (target, records, version), _ = fake_fulcra.records.upload.call_args
     assert len(records) == 1
     record = dict(records[0])
     if version == "v1":
@@ -465,10 +475,10 @@ async def test_record_data_sends_v1_user_defined_types_to_their_own_id(
     target, record, version = _recorded(fake_fulcra)
     # not the base type, which would store it as a plain Event/Metric record
     assert (target, version) == (type_id, "v1")
-    (validated_type, [validated], validated_version), _ = fake_fulcra.validate_records.call_args
+    (validated_type, [validated], validated_version), _ = fake_fulcra.records.validate.call_args
     assert (validated_type, validated_version) == (type_id, "v1")
     assert {k: v for k, v in validated.items() if k != "id"} == record
-    fake_fulcra.v1_catalog_schema.assert_called_once_with(type_id, "v1")
+    fake_fulcra.catalog.schema.assert_called_once_with(type_id, "v1")
     assert record == {
         # v1 records aren't linked to their type by an annotation source
         "sources": ["com.fulcradynamics.mcp"],
@@ -510,9 +520,9 @@ async def test_record_data_refuses_fields_the_type_does_not_have(call, fake_fulc
         f"{type_id} has no field 'mod', 'note'; its fields are: end_time, energy, "
         "mood, rested, start_time."
     )
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
     # nothing is created on the way to a refusal
-    fake_fulcra.create_tags.assert_not_called()
+    fake_fulcra.tags.create_many.assert_not_called()
 
 
 async def test_record_data_refuses_a_value_on_an_event_type(call, fake_fulcra):
@@ -522,7 +532,7 @@ async def test_record_data_refuses_a_value_on_an_event_type(call, fake_fulcra):
     text = await call("record_data", {"data_type": type_id, "value": "5"})
 
     assert text.startswith(f"{type_id} has no field 'value';")
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 @pytest.mark.parametrize("key", ["start_time", "end_time", "sources", "tags", "id"])
@@ -533,13 +543,13 @@ async def test_record_data_fields_cannot_set_what_parameters_set(call, fake_fulc
     text = await call("record_data", {"data_type": type_id, "fields": {key: "x"}})
 
     assert text.startswith(f"fields can't set {key};")
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_record_data_fields_cannot_set_recorded_at_on_v1alpha1(call, fake_fulcra):
     """v1alpha1 annotation records carry their time as recorded_at, which the tool sets"""
     type_id = f"NumericAnnotation/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": type_id, "api_version": "v1alpha1", "recordable": True}
     ]
 
@@ -548,7 +558,7 @@ async def test_record_data_fields_cannot_set_recorded_at_on_v1alpha1(call, fake_
     )
 
     assert text.startswith("fields can't set recorded_at;")
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 RECORDED_AT_SCHEMA = _v1_schema(recorded_at={"type": "string"}, mood={"type": "string"})
@@ -582,10 +592,10 @@ async def test_record_data_v1_type_can_have_its_own_recorded_at_field(call, fake
 
 async def test_catalog_lists_a_v1_types_own_recorded_at_field(call, fake_fulcra):
     user_type = f"Event/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": user_type, "api_version": "v1", "record_spec": {"type": "event"}}
     ]
-    fake_fulcra.v1_catalog_schema.return_value = RECORDED_AT_SCHEMA
+    fake_fulcra.catalog.schema.return_value = RECORDED_AT_SCHEMA
 
     text = await call("get_data_catalog", {"data_type": user_type})
 
@@ -601,29 +611,29 @@ async def test_record_data_value_given_twice_is_refused(call, fake_fulcra):
     )
 
     assert text == "value is given both as a parameter and in fields; give it once."
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
 
 async def test_record_data_v1alpha1_annotations_are_unchanged(call, fake_fulcra):
     type_id = f"NumericAnnotation/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": type_id, "api_version": "v1alpha1", "recordable": True}
     ]
-    fake_fulcra.v1_catalog_schema.return_value = {
+    fake_fulcra.catalog.schema.return_value = {
         "type": "object",
         "properties": {
             name: {}
             for name in ("id", "sources", "tags", "value", "note", "recorded_at", "unit")
         },
     }
-    fake_fulcra.validate_records.return_value = []
-    fake_fulcra.record_data_type.return_value = {"upload_id": "up-1"}
+    fake_fulcra.records.validate.return_value = []
+    fake_fulcra.records.upload.return_value = {"upload_id": "up-1"}
 
     await call("record_data", {"data_type": type_id, "value": "3", "start_time": START})
 
     target, record, version = _recorded(fake_fulcra)
     assert (target, version) == ("NumericAnnotation", "v1alpha1")
-    fake_fulcra.v1_catalog_schema.assert_called_once_with("NumericAnnotation", "v1alpha1")
+    fake_fulcra.catalog.schema.assert_called_once_with("NumericAnnotation", "v1alpha1")
     assert record == {
         "sources": ["com.fulcradynamics.mcp", f"com.fulcradynamics.annotation.{V1_UUID}"],
         "value": 3,
@@ -633,7 +643,7 @@ async def test_record_data_v1alpha1_annotations_are_unchanged(call, fake_fulcra)
 
 async def test_catalog_lists_the_fields_of_one_user_defined_v1_type(call, fake_fulcra):
     user_type = f"Event/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {
             "id": user_type,
             "name": "Check-in",
@@ -643,11 +653,11 @@ async def test_catalog_lists_the_fields_of_one_user_defined_v1_type(call, fake_f
             "fulcra_userid": FAKE_USER_ID,
         }
     ]
-    fake_fulcra.v1_catalog_schema.return_value = CHECK_IN_SCHEMA
+    fake_fulcra.catalog.schema.return_value = CHECK_IN_SCHEMA
 
     text = await call("get_data_catalog", {"data_type": user_type})
 
-    fake_fulcra.v1_catalog_schema.assert_called_once_with(
+    fake_fulcra.catalog.schema.assert_called_once_with(
         user_type, "v1", fulcra_userid=FAKE_USER_ID
     )
     [entry] = [e for group in json.loads(text[text.index("{"):]).values() for e in group]
@@ -670,12 +680,12 @@ async def test_catalog_lists_the_fields_of_one_user_defined_v1_type(call, fake_f
     ids=["listing", "filtered-by-category", "base-type", "v1alpha1"],
 )
 async def test_catalog_fetches_no_schema_otherwise(call, fake_fulcra, entries, data_type):
-    fake_fulcra.v1_catalog.return_value = entries
+    fake_fulcra.catalog.list.return_value = entries
     fake_fulcra.fulcra_api.return_value = json.dumps({"annotation_type": "moment"})
 
     text = await call("get_data_catalog", {"data_type": data_type} if data_type else {})
 
-    fake_fulcra.v1_catalog_schema.assert_not_called()
+    fake_fulcra.catalog.schema.assert_not_called()
     assert '"fields"' not in text
 
 
@@ -784,7 +794,7 @@ async def test_catalog_adds_one_annotations_own_details(
     call, fake_fulcra, base_type, definition, details
 ):
     type_id = f"{base_type}/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {
             "id": type_id,
             "name": definition.get("name", "x"),
@@ -808,7 +818,7 @@ async def test_catalog_looks_up_a_shared_annotation_in_its_owners_account(
 ):
     owner = "11111111-2222-4333-8444-555555555555"
     type_id = f"ScaleAnnotation/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {
             "id": type_id,
             "name": "Energy Level",
@@ -834,7 +844,7 @@ async def test_catalog_still_returns_an_annotation_whose_definition_is_unavailab
     call, fake_fulcra
 ):
     type_id = f"ScaleAnnotation/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": type_id, "name": "Energy Level", "api_version": "v1alpha1"}
     ]
     fake_fulcra.fulcra_api.side_effect = http_error(403)
@@ -845,7 +855,7 @@ async def test_catalog_still_returns_an_annotation_whose_definition_is_unavailab
 
 
 async def test_catalog_listing_looks_up_no_annotation_definitions(call, fake_fulcra):
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": f"ScaleAnnotation/{V1_UUID}", "api_version": "v1alpha1"},
         {"id": f"MomentAnnotation/{V1_UUID}", "api_version": "v1alpha1"},
     ]
@@ -873,7 +883,7 @@ async def test_create_v1_data_type_requires_a_description(
         args["description"] = description
     text = await call("create_data_type", args)
     assert text == f"base_type='{base_type}' requires a description of what the type tracks."
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -898,8 +908,8 @@ async def test_create_data_type_refuses_options_for_another_base(
         {"base_type": base_type, "name": "X", "description": "d", option: value},
     )
     assert text == message
-    fake_fulcra.create_data_type.assert_not_called()
-    fake_fulcra.create_annotation.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
+    fake_fulcra.data_types.create_annotation.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -907,13 +917,20 @@ async def test_create_data_type_refuses_options_for_another_base(
     [{"mood": {"type": "string"}}, {"properties": {}}, {"properties": "mood"}],
     ids=["no-properties", "empty", "not-an-object"],
 )
-async def test_create_v1_data_type_refuses_fields_without_properties(call, fake_fulcra, fields):
+async def test_create_v1_data_type_refuses_fields_without_properties(call, monkeypatch, fields):
+    """the SDK refuses them before sending anything"""
+    from conftest import real_sdk
+
+    from fulcra_mcp import tools
+
+    requests = []
+    monkeypatch.setattr(tools, "get_async_fulcra_object", serving(lambda: real_sdk(requests.append)))
     text = await call(
         "create_data_type",
         {"base_type": "event", "name": "X", "description": "d", "fields": fields},
     )
     assert 'must define the fields to add under "properties"' in text
-    fake_fulcra.create_data_type.assert_not_called()
+    assert requests == []
 
 
 async def test_create_v1_metric_scale_needs_min_and_max(call, fake_fulcra):
@@ -922,11 +939,11 @@ async def test_create_v1_metric_scale_needs_min_and_max(call, fake_fulcra):
         {"base_type": "metric", "name": "X", "description": "d", "scale": {"max": 5}},
     )
     assert text.startswith('scale needs "min" and "max"')
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
 
 
 async def test_create_v1_data_type_surfaces_the_servers_reason(call, fake_fulcra):
-    fake_fulcra.create_data_type.side_effect = http_error(
+    fake_fulcra.data_types.create.side_effect = http_error(
         422, b'{"detail": "record_spec.schema: field \\"value\\" is reserved"}'
     )
     text = await call(
@@ -944,12 +961,12 @@ async def test_create_v1_data_type_surfaces_the_servers_reason(call, fake_fulcra
 
 
 async def test_create_annotation_data_type_is_unchanged(call, fake_fulcra):
-    fake_fulcra.create_annotation.return_value = {"id": USER_TYPE_UUID}
+    fake_fulcra.data_types.create_annotation.return_value = {"id": USER_TYPE_UUID}
     text = await call(
         "create_data_type",
         {"base_type": "boolean", "name": "Took meds", "default_value": "yes", "tags": ["health"]},
     )
-    fake_fulcra.create_annotation.assert_called_once_with(
+    fake_fulcra.data_types.create_annotation.assert_called_once_with(
         annotation_type="boolean",
         name="Took meds",
         description=None,
@@ -959,7 +976,7 @@ async def test_create_annotation_data_type_is_unchanged(call, fake_fulcra):
         unit=None,
         scale_labels=None,
     )
-    fake_fulcra.create_data_type.assert_not_called()
+    fake_fulcra.data_types.create.assert_not_called()
     assert text.startswith(f"Created data type BooleanAnnotation/{USER_TYPE_UUID}")
 
 
@@ -969,16 +986,20 @@ async def test_built_in_types_cannot_be_archived_or_restored(call, fake_fulcra, 
     text = await call(tool, {"data_type": data_type})
     assert text.startswith(f"{data_type!r} is not a user-defined data type ID. Built-in types")
     assert "get_data_catalog" in text
-    fake_fulcra.update_data_type.assert_not_called()
-    fake_fulcra.delete_annotation.assert_not_called()
-    fake_fulcra.restore_annotation.assert_not_called()
+    fake_fulcra.data_types.update.assert_not_called()
+    fake_fulcra.data_types.archive.assert_not_called()
+    fake_fulcra.data_types.restore.assert_not_called()
+    fake_fulcra.data_types.delete_annotation.assert_not_called()
+    fake_fulcra.data_types.restore_annotation.assert_not_called()
 
 
 @pytest.mark.parametrize("tool", ["archive_data_type", "restore_data_type"])
 async def test_archive_refuses_a_malformed_v1_id(call, fake_fulcra, tool):
     text = await call(tool, {"data_type": "Event/not-a-uuid"})
     assert "'Event/<uuid>'" in text
-    fake_fulcra.update_data_type.assert_not_called()
+    fake_fulcra.data_types.update.assert_not_called()
+    fake_fulcra.data_types.archive.assert_not_called()
+    fake_fulcra.data_types.restore.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -989,7 +1010,8 @@ async def test_archive_refuses_a_malformed_v1_id(call, fake_fulcra, tool):
     ],
 )
 async def test_archive_unknown_v1_id_is_actionable(call, fake_fulcra, tool, message):
-    fake_fulcra.update_data_type.side_effect = http_error(404)
+    method = fake_fulcra.data_types.archive if tool == "archive_data_type" else fake_fulcra.data_types.restore
+    method.side_effect = http_error(404)
     text = await call(tool, {"data_type": f"Metric/{V1_UUID}"})
     assert text.startswith(message)
 
@@ -997,13 +1019,11 @@ async def test_archive_unknown_v1_id_is_actionable(call, fake_fulcra, tool, mess
 async def test_record_data_reports_every_error_from_strict_validation(call, fake_fulcra):
     """drive the SDK's own validate_records (strict since fulcra-api 0.1.43)
     against the type's schema"""
-    from fulcra_api.core import FulcraAPI
+    from conftest import validate_for_real
 
     type_id = f"Event/{V1_UUID}"
     _v1_type(fake_fulcra, type_id, {**CHECK_IN_SCHEMA, "required": ["mood"]})
-    fake_fulcra.validate_records.side_effect = (
-        lambda *args, **kwargs: FulcraAPI.validate_records(fake_fulcra, *args, **kwargs)
-    )
+    validate_for_real(fake_fulcra)
 
     text = await call(
         "record_data",
@@ -1013,7 +1033,7 @@ async def test_record_data_reports_every_error_from_strict_validation(call, fake
         f"Record is not valid for {type_id}: 'mood' is a required property; "
         "'high' is not of type 'number' (path: energy)."
     )
-    fake_fulcra.record_data_type.assert_not_called()
+    fake_fulcra.records.upload.assert_not_called()
 
     # a valid record passes strict validation: everything the tool adds is declared
     await call(
@@ -1026,12 +1046,12 @@ async def test_record_data_reports_every_error_from_strict_validation(call, fake
             "fields": {"mood": "calm"},
         },
     )
-    fake_fulcra.record_data_type.assert_called_once()
+    fake_fulcra.records.upload.assert_called_once()
 
 
 @pytest.mark.parametrize("record_type", ["event", "metric"])
 async def test_catalog_points_v1_types_to_get_records(call, fake_fulcra, record_type):
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": "Event", "api_version": "v1", "class": record_type},
         {"id": "DeletedRecord", "api_version": "v1", "class": "tombstone", "queryable": False},
     ]
@@ -1042,7 +1062,7 @@ async def test_catalog_points_v1_types_to_get_records(call, fake_fulcra, record_
 async def test_catalog_points_types_with_their_own_tools_to_them(call, fake_fulcra):
     """v0 types with dedicated tools are grouped under them, annotations under
     get_records, and only unknown kinds are left as not yet readable"""
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {"id": "apple_workouts", "api_version": "v0", "class": "event"},
         {"id": "calendars", "api_version": "v0", "class": "event"},
         {"id": "calendar_events", "api_version": "v0", "class": "event"},
@@ -1069,7 +1089,7 @@ SHARER_ID = "5a7a9a1e-0000-4000-8000-0000000000a1"
 def _shared_check_in(fake_fulcra):
     """the catalog entry for a Check-in type another user shared with the caller"""
     user_type = f"Event/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         {
             "id": user_type,
             "name": "Check-in",
@@ -1092,7 +1112,7 @@ async def test_catalog_reads_a_shared_types_fields_from_its_owner(call, fake_ful
             raise http_error(404, b'{"detail": "not found"}')
         return CHECK_IN_SCHEMA
 
-    fake_fulcra.v1_catalog_schema.side_effect = schema
+    fake_fulcra.catalog.schema.side_effect = schema
 
     text = await call("get_data_catalog", {"data_type": user_type})
 
@@ -1103,7 +1123,7 @@ async def test_catalog_reads_a_shared_types_fields_from_its_owner(call, fake_ful
 async def test_catalog_still_lists_a_type_whose_schema_cant_be_fetched(call, fake_fulcra):
     """the field list is extra; failing to fetch it doesn't fail the lookup"""
     user_type = _shared_check_in(fake_fulcra)
-    fake_fulcra.v1_catalog_schema.side_effect = http_error(404, b'{"detail": "not found"}')
+    fake_fulcra.catalog.schema.side_effect = http_error(404, b'{"detail": "not found"}')
 
     text = await call("get_data_catalog", {"data_type": user_type})
 
@@ -1137,7 +1157,7 @@ async def test_catalog_listing_names_the_owner_of_shared_types(
     """a shared built-in type has the same ID as the caller's own; only its owner
     tells them apart, and it's the fulcra_userid a read of it needs"""
     user_type = f"{base_type}/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         _catalog_entry(base_type, FAKE_USER_ID, record_type, shared=False),
         _catalog_entry(base_type, SHARER_ID, record_type, shared=True),
         _catalog_entry(user_type, SHARER_ID, record_type, shared=True),
@@ -1155,10 +1175,10 @@ async def test_catalog_lookup_names_the_owner_of_a_shared_type(
     call, fake_fulcra, base_type, record_type
 ):
     user_type = f"{base_type}/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         _catalog_entry(user_type, SHARER_ID, record_type, shared=True)
     ]
-    fake_fulcra.v1_catalog_schema.return_value = CHECK_IN_SCHEMA
+    fake_fulcra.catalog.schema.return_value = CHECK_IN_SCHEMA
 
     [entry] = _entries(await call("get_data_catalog", {"data_type": user_type}))
 
@@ -1192,9 +1212,9 @@ def _scoped_catalog(fake_fulcra):
             raise http_error(404, b'{"detail": "Type not found"}')
         return found
 
-    fake_fulcra.v1_catalog.side_effect = v1_catalog
-    fake_fulcra.v1_catalog_schema.return_value = CHECK_IN_SCHEMA
-    fake_fulcra.get_shared_datasets.return_value = [
+    fake_fulcra.catalog.list.side_effect = v1_catalog
+    fake_fulcra.catalog.schema.return_value = CHECK_IN_SCHEMA
+    fake_fulcra.shares.list_incoming.return_value = [
         {"grant_type": "user", "sharing_fulcra_userid": SHARER_ID, "fulcra_data_types": ["Event"]},
         {"grant_type": "user", "sharing_fulcra_userid": OTHER_SHARER_ID, "fulcra_data_types": ["Metric"]},
     ]
@@ -1205,7 +1225,7 @@ async def test_catalog_can_be_scoped_to_one_sharer(call, fake_fulcra):
 
     entries = _entries(await call("get_data_catalog", {"fulcra_userid": SHARER_ID}))
 
-    fake_fulcra.v1_catalog.assert_called_once_with(
+    fake_fulcra.catalog.list.assert_called_once_with(
         data_type=None, category=None, fulcra_userid=SHARER_ID
     )
     # only that sharer's types: not the caller's own, nor another sharer's
@@ -1242,7 +1262,7 @@ async def test_catalog_filters_work_within_a_sharers_scope(call, fake_fulcra, fi
     assert [e["id"] for e in entries] == expected
     if "data_type" in filters:
         # the field list is read from the owner's account
-        fake_fulcra.v1_catalog_schema.assert_called_once_with(
+        fake_fulcra.catalog.schema.assert_called_once_with(
             f"Event/{V1_UUID}", "v1", fulcra_userid=SHARER_ID
         )
         assert entries[0]["fields"]
@@ -1293,10 +1313,10 @@ async def test_catalog_lists_the_full_schema_of_fields_with_rules(call, fake_ful
     and their required keys, allowed values and ranges are all listed; a plain
     field is still just its type"""
     user_type = f"Event/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         _catalog_entry(user_type, FAKE_USER_ID, "event", shared=False)
     ]
-    fake_fulcra.v1_catalog_schema.return_value = NESTED_MESSAGE_SCHEMA
+    fake_fulcra.catalog.schema.return_value = NESTED_MESSAGE_SCHEMA
 
     [entry] = _entries(await call("get_data_catalog", {"data_type": user_type}))
 
@@ -1319,10 +1339,10 @@ async def test_catalog_lists_the_full_schema_of_fields_with_rules(call, fake_ful
 
 async def test_catalog_lists_no_required_fields_when_there_are_none(call, fake_fulcra):
     user_type = f"Event/{V1_UUID}"
-    fake_fulcra.v1_catalog.return_value = [
+    fake_fulcra.catalog.list.return_value = [
         _catalog_entry(user_type, FAKE_USER_ID, "event", shared=False)
     ]
-    fake_fulcra.v1_catalog_schema.return_value = CHECK_IN_SCHEMA
+    fake_fulcra.catalog.schema.return_value = CHECK_IN_SCHEMA
 
     [entry] = _entries(await call("get_data_catalog", {"data_type": user_type}))
 
@@ -1359,9 +1379,9 @@ async def test_sleep_totals_follow_the_users_days(
     call, fake_fulcra, user_info, time_zone, expected
 ):
     if isinstance(user_info, Exception):
-        fake_fulcra.get_user_info.side_effect = user_info
+        fake_fulcra.user.info.side_effect = user_info
     else:
-        fake_fulcra.get_user_info.return_value = user_info
+        fake_fulcra.user.info.return_value = user_info
     fake_fulcra.sleep_agg_rows.return_value = []
     args = {"start_time": START, "end_time": END, "level": "aggregate"}
     if time_zone:
@@ -1371,7 +1391,7 @@ async def test_sleep_totals_follow_the_users_days(
 
     assert fake_fulcra.sleep_agg_rows.call_args.kwargs["tz"] == expected
     if time_zone:
-        fake_fulcra.get_user_info.assert_not_called()
+        fake_fulcra.user.info.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1384,7 +1404,7 @@ async def test_sleep_totals_follow_the_users_days(
 )
 async def test_sleep_reads_another_users_shared_sleep(call, fake_fulcra, level, method):
     owner = "11111111-2222-4333-8444-555555555555"
-    fake_fulcra.get_user_info.return_value = {"preferences": {}}
+    fake_fulcra.user.info.return_value = {"preferences": {}}
     getattr(fake_fulcra, method).return_value = []
 
     args = {"start_time": START, "end_time": END, "level": level, "fulcra_userid": owner}
