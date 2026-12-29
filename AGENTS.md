@@ -262,7 +262,7 @@ Ready-to-run demo notebooks are available at the [Fulcra demos repository](https
 ## Support
 
 - **Email:** support@fulcradynamics.com
-- **Discord:** [Context Social Discord](https://discord.gg/fulcra)
+- **Discord:** [Context Social Discord](https://discord.com/invite/aunahVEnPU)
 - **GitHub:** [github.com/fulcradynamics](https://github.com/fulcradynamics)
 - **Live Web Chat:** Available on fulcradynamics.com
 
