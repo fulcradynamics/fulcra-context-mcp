@@ -69,8 +69,6 @@ _STORAGE_KEY_SALT = "fulcra-context-mcp-oauth-storage-v1"
 # ``_client_store`` default). tests/test_oauth.py fails if that ever changes.
 CLIENTS_COLLECTION = "mcp-oauth-proxy-clients"
 
-_CONSENT = {"always": True, "remember": "remember", "never": False}
-
 
 class FulcraOIDCProxy(OIDCProxy):
     """``OIDCProxy`` that always asks Auth0 for a refresh token, and can find
@@ -256,7 +254,9 @@ def build_oauth_provider(cfg: Settings) -> FulcraOIDCProxy | None:
         valid_scopes=OIDC_SCOPES,
         client_storage=build_client_storage(cfg),
         jwt_signing_key=cfg.jwt_signing_key.get_secret_value(),
-        require_authorization_consent=_CONSENT[cfg.oauth_consent],
+        # Auth0 sees only our shared app. Require approval for the actual MCP
+        # client and bind the callback to the approving browser on every login.
+        require_authorization_consent=True,
         # Auth0 would read an RFC 8707 resource as the API to issue a token
         # for, overriding the audience; the token is for the Fulcra API.
         forward_resource=False,
@@ -267,7 +267,7 @@ def build_oauth_provider(cfg: Settings) -> FulcraOIDCProxy | None:
         issuer=domain,
         base_url=base_url,
         upstream_client="confidential" if cfg.oidc_client_secret else "public (PKCE)",
-        consent=cfg.oauth_consent,
+        consent="always",
     )
     return provider
 
