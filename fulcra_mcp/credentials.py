@@ -18,7 +18,7 @@ import os
 import sys
 import weakref
 import webbrowser
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
 
@@ -30,7 +30,7 @@ from fastmcp.server.dependencies import get_http_request
 from fulcra_api.client import AsyncFulcraAPI
 from fulcra_api.credentials import FulcraCredentials
 from fulcra_api.credentials_store import CredentialsFile
-from fulcra_api.oidc import FulcraAuthUnavailable, FulcraReauthRequired
+from fulcra_api.exceptions import FulcraAuthUnavailable, FulcraReauthRequired
 from mcp.server.auth.middleware.auth_context import get_access_token
 
 from .oauth import oauth_provider
@@ -100,29 +100,8 @@ async def close_async_http_client() -> None:
         await client.aclose()
 
 
-def _refuse(request: httpx.Request) -> httpx.Response:
-    raise RuntimeError("Fulcra's blocking login methods aren't used here")
-
-
-# AsyncFulcraAPI also opens a blocking client of its own, for the blocking
-# login methods on its `oidc`, and never closes it. Logins and refreshes here
-# run on the async client, so this one only refuses (and opens no connection).
-_NO_BLOCKING_CLIENT = httpx.Client(transport=httpx.MockTransport(_refuse))
-
-
-class _AsyncFulcraAPI(AsyncFulcraAPI):
-    def _oidc_http_client(self) -> httpx.Client:
-        return _NO_BLOCKING_CLIENT
-
-    async def device_login(self, prompt) -> FulcraCredentials:
-        """The device-code login, calling ``prompt(device_code, uri, code)``
-        once there's a code to show. (``authorize`` prints to stdout, which
-        carries the JSON-RPC stream in stdio mode.)"""
-        return await self._run(self.oidc.device_flow_steps(prompt_callback=prompt))
-
-
 def _async_client(**kwargs) -> AsyncFulcraAPI:
-    return _AsyncFulcraAPI(
+    return AsyncFulcraAPI(
         http_client=async_http_client(), user_agent_extra=user_agent_extra(), **kwargs
     )
 
@@ -209,7 +188,18 @@ _login_error: str | None = None
 
 
 async def _device_flow(prompt) -> FulcraCredentials:
-    return await _async_client().device_login(prompt)
+    """The device-code login, calling ``prompt(device_code, uri, code)`` once
+    there's a code to show. (``authorize`` prints to stdout, which carries the
+    JSON-RPC stream in stdio mode.) Raises if the code expires, the user
+    declines, or the wait times out."""
+    api = _async_client()
+    device_code, uri, code, timeout, interval = await api.get_device_code()
+    prompt(device_code, uri, code)
+    return await api.poll_for_token(
+        device_code,
+        poll_timeout=timedelta(seconds=timeout),
+        poll_interval=timedelta(seconds=interval),
+    )
 
 
 async def _run_stdio_login():

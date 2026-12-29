@@ -51,18 +51,6 @@ async def test_every_client_shares_one_http_client(monkeypatch, tmp_path, api_se
     assert {id(c.http_client) for c in clients} == {id(credentials.async_http_client())}
 
 
-async def test_no_client_opens_a_blocking_client_of_its_own(api_server):
-    """AsyncFulcraAPI would give its ``oidc`` a blocking client, for login
-    methods the server never calls on it, and never close it. Here that one
-    sends nothing; logins and refreshes go through the async client."""
-    a, b = hosted("a"), hosted("b")
-
-    assert a.oidc.http_client is b.oidc.http_client is credentials._NO_BLOCKING_CLIENT
-    with pytest.raises(RuntimeError, match="aren't used here"):
-        a.oidc.http_client.get("https://auth.example/")
-    assert not api_server.requests
-
-
 async def test_requests_time_out_by_the_setting(monkeypatch):
     monkeypatch.setattr(settings, "http_timeout_seconds", 7.0)
     timeout = credentials.async_http_client().timeout

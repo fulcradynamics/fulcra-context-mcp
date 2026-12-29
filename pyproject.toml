@@ -28,7 +28,7 @@ default-groups = ["dev", "http"]
 
 [tool.uv.sources]
 # PR #158 (refactor-9-deprecations) head, still used through the sync client.
-fulcra-api = { git = "https://github.com/fulcradynamics/fulcra-api-python", rev = "83984acb9e08ac0be0820a7f55ad939fba3a3365" }
+fulcra-api = { git = "https://github.com/fulcradynamics/fulcra-api-python", rev = "f8d121a331c46330cc94f90cdcbd62e0324c43fd" }
 
 [dependency-groups]
 # Only the hosted HTTP server (fulcra_mcp.http_server, and its OAuth storage,
