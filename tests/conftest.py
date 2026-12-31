@@ -12,6 +12,7 @@ import pytest
 from fastmcp import Client
 from fulcra_api.client import AsyncFulcraAPI
 from fulcra_api.client._namespace import Namespace, operation
+from fulcra_api.client._user import User
 from fulcra_api.exceptions import FulcraAPIError
 
 # Settings are read at import time; force stdio mode so the suite behaves the
@@ -160,6 +161,10 @@ def sdk_fake(cls=AsyncFulcraAPI):
     for name, namespace in _sdk_namespaces(cls).items():
         # attached, so its calls show in fake.mock_calls (as "records.get"...)
         fake.attach_mock(sdk_fake(namespace), name)
+    if cls is User:
+        # Any made-up user is taken as an ID, as real IDs are; handles are
+        # tested against the real SDK, in test_handles.py.
+        fake.resolve_ids.side_effect = list
     return fake
 
 
@@ -398,8 +403,14 @@ def sdk_namespaces(cls):
     defines the name itself."""
     for space, names in SDK_FLAT_NAMES.items():
         if space not in vars(cls):
-            setattr(cls, space, _NamespaceOf(names, {}))
+            extra = {"resolve_ids": _made_up_ids} if space == "user" else {}
+            setattr(cls, space, _NamespaceOf(names, extra))
     return cls
+
+
+async def _made_up_ids(client, users):
+    """``user.resolve_ids`` for a fake: any made-up user is taken as an ID."""
+    return list(users)
 
 
 def records_from(read):

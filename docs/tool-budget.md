@@ -62,7 +62,16 @@ arguments/results, UI resources and skill bodies are outside this serialized
 budget; keep longer workflows in skills while preserving essential safety and
 routing in tool metadata and backend enforcement.
 
-## Latest measurement (1.19.5)
+## Latest measurement (user handles, after 1.22.2)
+
+Hosted composition, namespace `fulcra`: **61,509 → 63,108 charged bytes**, leaving
+only **892 shared bytes** when Fulcra is the only plugin. Nothing is hidden or
+truncated. `update_profile` is 1,235 bytes of the increase; the rest is
+`get_user_info`'s new parameter and "ID or handle" in parameter descriptions.
+The next tool needs room made for it first: each costs 675 bytes for the
+repeated server instructions alone.
+
+## Earlier measurement (1.19.5)
 
 Hosted composition, namespace `fulcra`, with `create_agent_invitation` visible to
 model and app: **31 model-visible tools**, **16 app-only**, **47,327 charged bytes**,

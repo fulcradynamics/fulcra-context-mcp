@@ -304,6 +304,12 @@ def _read_bucket_record(name: str) -> dict | None:
 
 async def _read_file(path: str, fulcra_userid: str | None) -> list[ResourceContent]:
     fulcra = await tools.get_async_fulcra_object()
+    # The file manager panel builds this URI with the owner its tool was given,
+    # which can be a handle.
+    try:
+        fulcra_userid = await tools._user_id(fulcra, fulcra_userid)
+    except tools._UnknownUser as e:
+        raise ResourceError(str(e)) from None
     # FastMCP has already percent-decoded the template's path.
     path = _file_path(path)
     try:
@@ -439,10 +445,11 @@ async def open_file_manager(path: str = "/", fulcra_userid: str | None = None) -
 
     Args:
         path: The folder or exact file to open (default "/").
-        fulcra_userid: Optional file owner. Shared files open read-only;
+        fulcra_userid: Optional file owner, by ID or handle. Shared files open read-only;
             access still requires a separate file share.
     """
     fulcra = await tools.get_async_fulcra_object()
+    fulcra_userid = await tools._user_id(fulcra, fulcra_userid)
     path = _file_path(path)
     result = await tools._list_file_entries(fulcra, path, fulcra_userid)
     if isinstance(result, str):

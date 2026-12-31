@@ -86,16 +86,50 @@ def _http_error_message(e: FulcraAPIError | FulcraRequestError, tool: str) -> st
     )
 
 
+class _UnknownUser(ValueError):
+    """A handle nobody has. Its message is the tool's response."""
+
+
+async def _user_ids(fulcra, users: list[str]) -> list[str]:
+    """The user IDs of `users`, each a user ID or a handle. Only handles cost a
+    request. With one nobody has, the tool stops there and says so (through
+    _friendly_http_errors)."""
+    try:
+        return await fulcra.user.resolve_ids(users)
+    except ValueError as e:
+        reason = str(e)
+        raise _UnknownUser(
+            f"{reason[:1].upper()}{reason[1:]}. Nothing was done. Check the "
+            "handle with the user, or use the person's Fulcra user ID."
+        ) from None
+
+
+def _is_user_id(value: str) -> bool:
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+async def _user_id(fulcra, user: str | None) -> str | None:
+    """_user_ids for an optional parameter: empty stays the user's own account."""
+    return (await _user_ids(fulcra, [user]))[0] if user else user
+
+
 def _friendly_http_errors(func):
-    """Convert raw Fulcra API HTTP errors into actionable tool responses;
-    an unhandled FulcraAPIError would otherwise surface as an opaque tool
-    failure like "HTTP 422: Unprocessable Entity". Wraps sync and async tools."""
+    """Convert raw Fulcra API HTTP errors, and handles nobody has, into
+    actionable tool responses; an unhandled FulcraAPIError would otherwise
+    surface as an opaque tool failure like "HTTP 422: Unprocessable Entity".
+    Wraps sync and async tools."""
 
     if inspect.iscoroutinefunction(func):
         @functools.wraps(func)
         async def async_wrapper(*args, **kwargs):
             try:
                 return await func(*args, **kwargs)
+            except _UnknownUser as e:
+                return str(e)
             except (FulcraAPIError, FulcraRequestError) as e:
                 return _http_error_message(e, func.__name__)
 
@@ -151,11 +185,12 @@ async def get_workouts(
     Args:
         start_time: The starting time of the period. Must include tz (ISO8601).
         end_time: the ending time of the period. Must include tz (ISO8601).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared)
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared)
     """
     if (err := _range_error(start_time, end_time)) is not None:
         return err
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     workouts = await fulcra.apple_workouts(start_time, end_time, fulcra_userid=fulcra_userid)
     return f"Workouts during {start_time} and {end_time}: " + json.dumps(workouts)
 
@@ -1316,10 +1351,11 @@ async def get_data_catalog(
             E.g. "healthkit", "annotations", "sleep", "mindfulness",
             "user_defined", "base_type".
         name: Optional. Filter results by partial, case-insensitive name match.
-        fulcra_userid: Optional. Only the types this Fulcra user shares with
-            you (your own ID: only your own types).
+        fulcra_userid: Optional. Only the types this Fulcra user (ID or
+            handle) shares with you (your own ID: only your own types).
     """
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     owner = f" for user {fulcra_userid}" if fulcra_userid else ""
     try:
         catalog = await fulcra.catalog.list(
@@ -1410,7 +1446,7 @@ async def get_time_series(
         calculations: Extra per-slice calculations to include.
             One or more of "max", "min", "delta", "mean", "uniques",
             "allpoints", "rollingmean". Not supported on "cumulative" kinds.
-        fulcra_userid: Retrieve data for another Fulcra user (if shared); a
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared); a
             shared type's get_data_catalog entry carries its owner's ID.
     """
     if (err := _range_error(start_time, end_time)) is not None:
@@ -1425,6 +1461,7 @@ async def get_time_series(
                 "for hourly or 86400 for daily values."
             )
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     # Ensure defaults are passed correctly if None
     kwargs = {}
     if sample_rate is not None:
@@ -1483,7 +1520,7 @@ async def get_records(
         data_type: The data type ID, as returned by `get_data_catalog`.
         start_time: Range start (inclusive). Must include tz (ISO8601).
         end_time: Range end (exclusive). Must include tz (ISO8601).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared); a
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared); a
             shared type's get_data_catalog entry carries its owner's ID.
         latest: Return one latest v1 record without a date range.
     """
@@ -1494,6 +1531,7 @@ async def get_records(
     if not latest and (err := _range_error(start_time, end_time)) is not None:
         return err
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
 
     # Validate the "<BaseType>/<uuid>" shorthand for user-defined data types
     # up front so the user gets a precise message instead of a catalog miss.
@@ -1603,7 +1641,7 @@ async def get_data_updates(
     Args:
         start_time: The start of the time range (inclusive). Must include tz (ISO8601).
         end_time: The end of the time range (exclusive). Must include tz (ISO8601).
-        fulcra_userid: Check another Fulcra user's account instead.
+        fulcra_userid: Check another Fulcra user's account, by ID or handle, instead.
             Only what they share is reported; poll to notice their agent's writes.
         include_shared: Also check every user who shares with this one.
             Adds a "shared" map keyed by their user ID (peers with no changes
@@ -1626,6 +1664,7 @@ async def get_data_updates(
     if fulcra_userid and include_shared:
         return "Pass either fulcra_userid (one peer) or include_shared=true (all peers), not both."
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     updates = await _collect_updates(
         fulcra, start_time, end_time, fulcra_userid, include_shared
     )
@@ -1661,11 +1700,12 @@ async def get_sleep(
         period: "aggregate" only: period length, e.g. "1d" (default) or "1w".
         time_zone: "aggregate" only: IANA zone for period bounds (default: the
             user's own).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared).
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared).
     """
     if (err := _range_error(start_time, end_time)) is not None:
         return err
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     kwargs: dict[str, Any] = {"fulcra_userid": fulcra_userid}
     if stages is not None:
         kwargs["stages"] = stages
@@ -1728,7 +1768,7 @@ async def get_location(
             (default true); false finds where the user last was at or before it.
         reverse_geocode: Include the address (default: true for a moment,
             false for a range).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared).
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared).
     """
     has_range = start_time is not None or end_time is not None
     if (time is None) == (not has_range) or (
@@ -1738,6 +1778,7 @@ async def get_location(
     if time is None and not include_after:
         return "include_after applies only to one moment; pass time instead of a range."
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     if time is not None:
         location_data = await fulcra.location_at_time(
             time=time,
@@ -1861,11 +1902,13 @@ async def get_calendar_events(
         end_time: Range end (exclusive). Must include tz (ISO8601).
         calendars: Events only: just these calendars (names or IDs); default is all.
         include_participants: Events only: include each event's participant list.
-        fulcra_userid: Retrieve calendars or events of another Fulcra user (if shared)
+        fulcra_userid: Retrieve calendars or events of another Fulcra user, by ID
+            or handle (if shared)
     """
     if (start_time is None) != (end_time is None):
         return "Pass both start_time and end_time for events, or neither to list calendars."
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     if start_time is None:
         if calendars or include_participants:
             return (
@@ -1958,12 +2001,13 @@ async def list_files(
         include_versions: Return all stored versions of one file, newest first.
             `path` must then be a single file's full path. Version IDs can be
             passed to `restore_file`.
-        fulcra_userid: List another Fulcra user's shared files.
+        fulcra_userid: List another Fulcra user's shared files, by ID or handle.
             Only shared paths, plus the parent folders leading to them, appear.
     Returns:
         A JSON string with "folders" and "files" lists, or a list of versions.
     """
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     path = _file_path(path)
     if include_versions:
         try:
@@ -2034,7 +2078,7 @@ async def read_file(
             large files consume a lot of context.
         include_binary: Return other binary files base64-encoded (default
             false); this uses a lot of context.
-        fulcra_userid: Read a file of another Fulcra user (if shared).
+        fulcra_userid: Read a file of another Fulcra user, by ID or handle (if shared).
         as_link: Instead of the contents, return a link the user opens to
             download the file, e.g. a spreadsheet. It works for 10 minutes.
     Returns:
@@ -2051,6 +2095,7 @@ async def read_file(
     )
 
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     path = _file_path(path)
     try:
         file_record = (await fulcra.files.resolve(path, fulcra_userid=fulcra_userid))[0]
@@ -2543,7 +2588,7 @@ async def create_share(
 
     Args:
         name: A short label for the share, shown to recipients.
-        with_user_ids: Fulcra user IDs to share with.
+        with_user_ids: Fulcra user IDs or handles to share with.
         with_group_ids: Group IDs (from `get_groups`) to share with all members of.
         file_paths: Files or folders to share; a folder path must end with "/".
         data_types: Data type IDs to share (see `get_data_catalog`).
@@ -2577,6 +2622,8 @@ async def create_share(
     if time_start and time_end and (err := _range_error(time_start, time_end)):
         return err
     fulcra = await get_async_fulcra_object()
+    if with_user_ids:
+        with_user_ids = await _user_ids(fulcra, with_user_ids)
     result = await fulcra.shares.create(
         datashare_name=name,
         fulcra_data_types=types,
@@ -2881,15 +2928,50 @@ USER_INFO_HIDDEN_FIELDS = ("status", "tier", "service_status", "intercom_token")
 
 @tools_mcp.tool(annotations={"title": "Get User Info", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_user_info() -> str:
-    """Return general info about the Fulcra user.
+async def get_user_info(user: str | None = None) -> str:
+    """Return general info about the Fulcra user, such as time zone, calendar
+    ids and other metadata; or, with `user`, another person's user ID and handle.
 
-    Returns user references such as time zone, calendar ids, and other metadata.
+    Args:
+        user: Another person's handle or user ID. Save their ID rather than the
+            handle, which can change hands.
     """
     fulcra = await get_async_fulcra_object()
+    if user:
+        by = "fulcra_userids" if _is_user_id(user) else "handles"
+        found = await fulcra.user.lookup(**{by: [user]})
+        if not found:
+            return f"No Fulcra user found for {user!r}. Check it with the user."
+        return "User: " + json.dumps(found[0])
     user_info = await fulcra.user.info()
     user_info = {k: v for k, v in user_info.items() if k not in USER_INFO_HIDDEN_FIELDS}
     return "User information: " + json.dumps(user_info)
+
+
+@tools_mcp.tool(annotations={"title": "Update Profile", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
+@_friendly_http_errors
+async def update_profile(handle: str | None = None, remove_handle: bool = False) -> str:
+    """Set or remove the user's handle, a unique public name others can use
+    instead of their user ID. Only when the user asks: someone else can then
+    claim the old one.
+
+    Args:
+        handle: The new handle, exactly as the user wants it: 3 to 31 lowercase
+            letters and digits, with single hyphens between them.
+        remove_handle: Remove the current handle instead.
+    """
+    if bool(handle) == remove_handle:
+        return "Pass either handle, to set it, or remove_handle=true. Nothing was changed."
+    fulcra = await get_async_fulcra_object()
+    try:
+        profile = await fulcra.user.update_profile(handle=handle or None)
+    except FulcraAPIError as e:
+        if e.status_code == 409:
+            return f"The handle {handle!r} is already taken. Nothing was changed."
+        if e.status_code == 422:
+            return f"{handle!r} isn't a valid handle: {e.detail}. Nothing was changed."
+        raise
+    return "Updated profile: " + json.dumps(profile)
 
 
 # Resources, the file manager panel and download links. Imported last: it

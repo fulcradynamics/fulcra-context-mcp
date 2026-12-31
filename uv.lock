@@ -745,7 +745,7 @@ server = [
 [[package]]
 name = "fulcra-api"
 version = "0.1.62"
-source = { git = "https://github.com/fulcradynamics/fulcra-api-python?rev=f8d121a331c46330cc94f90cdcbd62e0324c43fd#f8d121a331c46330cc94f90cdcbd62e0324c43fd" }
+source = { git = "https://github.com/fulcradynamics/fulcra-api-python?rev=2ee14a702c5f41e77ce28da3dd751c8a5eceb849#2ee14a702c5f41e77ce28da3dd751c8a5eceb849" }
 dependencies = [
     { name = "click" },
     { name = "click-option-group" },
@@ -791,7 +791,7 @@ http = [
 requires-dist = [
     { name = "cryptography", specifier = ">=44" },
     { name = "fastmcp", specifier = ">=4.2.2,<5" },
-    { name = "fulcra-api", git = "https://github.com/fulcradynamics/fulcra-api-python?rev=f8d121a331c46330cc94f90cdcbd62e0324c43fd" },
+    { name = "fulcra-api", git = "https://github.com/fulcradynamics/fulcra-api-python?rev=2ee14a702c5f41e77ce28da3dd751c8a5eceb849" },
     { name = "google-cloud-storage", specifier = ">=2.18" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mcp", extras = ["cli"], specifier = ">=2.3,<3" },

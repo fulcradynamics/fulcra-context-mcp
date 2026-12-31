@@ -832,7 +832,7 @@
             "type": "string"
           },
           "fulcra_userid": {
-            "description": "Optional. Only the types this Fulcra user shares with\nyou (your own ID: only your own types).",
+            "description": "Optional. Only the types this Fulcra user (ID or\nhandle) shares with you (your own ID: only your own types).",
             "type": "string"
           }
         }
@@ -872,7 +872,7 @@
             "type": "string"
           },
           "fulcra_userid": {
-            "description": "Retrieve data for another Fulcra user (if shared); a\nshared type's get_data_catalog entry carries its owner's ID.",
+            "description": "Retrieve data for another Fulcra user, by ID or handle (if shared); a\nshared type's get_data_catalog entry carries its owner's ID.",
             "type": "string"
           },
           "latest": {
@@ -916,7 +916,7 @@
             "description": "The end of the time range (exclusive). Must include tz (ISO8601)."
           },
           "fulcra_userid": {
-            "description": "Check another Fulcra user's account instead.\nOnly what they share is reported; poll to notice their agent's writes.",
+            "description": "Check another Fulcra user's account, by ID or handle, instead.\nOnly what they share is reported; poll to notice their agent's writes.",
             "type": "string"
           },
           "include_shared": {
@@ -973,7 +973,7 @@
             "description": "Events only: include each event's participant list."
           },
           "fulcra_userid": {
-            "description": "Retrieve calendars or events of another Fulcra user (if shared)",
+            "description": "Retrieve calendars or events of another Fulcra user, by ID\nor handle (if shared)",
             "type": "string"
           }
         }
@@ -1009,7 +1009,7 @@
             "description": "Return all stored versions of one file, newest first.\n`path` must then be a single file's full path. Version IDs can be\npassed to `restore_file`."
           },
           "fulcra_userid": {
-            "description": "List another Fulcra user's shared files.\nOnly shared paths, plus the parent folders leading to them, appear.",
+            "description": "List another Fulcra user's shared files, by ID or handle.\nOnly shared paths, plus the parent folders leading to them, appear.",
             "type": "string"
           }
         }
@@ -1049,7 +1049,7 @@
             "description": "Return other binary files base64-encoded (default\nfalse); this uses a lot of context."
           },
           "fulcra_userid": {
-            "description": "Read a file of another Fulcra user (if shared).",
+            "description": "Read a file of another Fulcra user, by ID or handle (if shared).",
             "type": "string"
           },
           "as_link": {
@@ -1192,7 +1192,7 @@
             "description": "A short label for the share, shown to recipients."
           },
           "with_user_ids": {
-            "description": "Fulcra user IDs to share with.",
+            "description": "Fulcra user IDs or handles to share with.",
             "items": {
               "type": "string"
             },
@@ -1475,11 +1475,16 @@
     {
       "name": "get_user_info",
       "title": "Get User Info",
-      "description": "Return general info about the Fulcra user.\n\nReturns user references such as time zone, calendar ids, and other metadata.",
+      "description": "Return general info about the Fulcra user, such as time zone, calendar\nids and other metadata; or, with `user`, another person's user ID and handle.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {}
+        "properties": {
+          "user": {
+            "description": "Another person's handle or user ID. Save their ID rather than the\nhandle, which can change hands.",
+            "type": "string"
+          }
+        }
       },
       "annotations": {
         "title": "Get User Info",
@@ -1507,7 +1512,7 @@
             "description": "The folder or exact file to open (default \"/\")."
           },
           "fulcra_userid": {
-            "description": "Optional file owner. Shared files open read-only;\naccess still requires a separate file share.",
+            "description": "Optional file owner, by ID or handle. Shared files open read-only;\naccess still requires a separate file share.",
             "type": "string"
           }
         }
