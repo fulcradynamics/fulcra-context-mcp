@@ -86,16 +86,42 @@ def _http_error_message(e: FulcraAPIError | FulcraRequestError, tool: str) -> st
     )
 
 
+class _UnknownUser(ValueError):
+    """A handle nobody has. Its message is the tool's response."""
+
+
+async def _user_ids(fulcra, users: list[str]) -> list[str]:
+    """The user IDs of `users`, each a user ID or a handle. Only handles cost a
+    request. With one nobody has, the tool stops there and says so (through
+    _friendly_http_errors)."""
+    try:
+        return await fulcra.user.resolve_ids(users)
+    except ValueError as e:
+        reason = str(e)
+        raise _UnknownUser(
+            f"{reason[:1].upper()}{reason[1:]}. Nothing was done. Check the "
+            "handle with the user, or use the person's Fulcra user ID."
+        ) from None
+
+
+async def _user_id(fulcra, user: str | None) -> str | None:
+    """_user_ids for an optional parameter: empty stays the user's own account."""
+    return (await _user_ids(fulcra, [user]))[0] if user else user
+
+
 def _friendly_http_errors(func):
-    """Convert raw Fulcra API HTTP errors into actionable tool responses;
-    an unhandled FulcraAPIError would otherwise surface as an opaque tool
-    failure like "HTTP 422: Unprocessable Entity". Wraps sync and async tools."""
+    """Convert raw Fulcra API HTTP errors, and handles nobody has, into
+    actionable tool responses; an unhandled FulcraAPIError would otherwise
+    surface as an opaque tool failure like "HTTP 422: Unprocessable Entity".
+    Wraps sync and async tools."""
 
     if inspect.iscoroutinefunction(func):
         @functools.wraps(func)
         async def async_wrapper(*args, **kwargs):
             try:
                 return await func(*args, **kwargs)
+            except _UnknownUser as e:
+                return str(e)
             except (FulcraAPIError, FulcraRequestError) as e:
                 return _http_error_message(e, func.__name__)
 
@@ -2543,7 +2569,7 @@ async def create_share(
 
     Args:
         name: A short label for the share, shown to recipients.
-        with_user_ids: Fulcra user IDs to share with.
+        with_user_ids: Fulcra user IDs or handles to share with.
         with_group_ids: Group IDs (from `get_groups`) to share with all members of.
         file_paths: Files or folders to share; a folder path must end with "/".
         data_types: Data type IDs to share (see `get_data_catalog`).
@@ -2577,6 +2603,8 @@ async def create_share(
     if time_start and time_end and (err := _range_error(time_start, time_end)):
         return err
     fulcra = await get_async_fulcra_object()
+    if with_user_ids:
+        with_user_ids = await _user_ids(fulcra, with_user_ids)
     result = await fulcra.shares.create(
         datashare_name=name,
         fulcra_data_types=types,

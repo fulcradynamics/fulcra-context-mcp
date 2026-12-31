@@ -1192,7 +1192,7 @@
             "description": "A short label for the share, shown to recipients."
           },
           "with_user_ids": {
-            "description": "Fulcra user IDs to share with.",
+            "description": "Fulcra user IDs or handles to share with.",
             "items": {
               "type": "string"
             },
