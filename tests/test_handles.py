@@ -169,3 +169,34 @@ async def test_shared_file_resource_by_handle(server):
             pass  # the download itself isn't faked; its owner is what matters
     assert ALICE in str(server.requests[0].url)
     assert not any("alice" in str(r.url) for r in server.requests)
+
+
+# --- looking someone up -----------------------------------------------------
+
+
+@pytest.mark.parametrize("user, lookup", [
+    ("@Alice", {"fulcra_userids": [], "handles": ["alice"]}),
+    (ALICE, {"fulcra_userids": [ALICE], "handles": []}),
+])
+async def test_get_user_info_of_someone_else(server, user, lookup):
+    text = await call("get_user_info", user=user)
+
+    assert json.loads(text.removeprefix("User: ")) == {"fulcra_userid": ALICE, "handle": "alice"}
+    assert server.lookups == [lookup]
+    assert server.requests == []
+
+
+async def test_get_user_info_of_nobody(server):
+    assert "No Fulcra user found for 'alcie'" in await call("get_user_info", user="alcie")
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("given", [{}, {"user": ""}])
+async def test_get_user_info_without_a_user_is_the_users_own(server, given):
+    server.answers["/user/v1alpha1/info"] = httpx.Response(
+        200, json={"userid": BOB, "handle": "bob", "tier": "x"})
+
+    text = await call("get_user_info", **given)
+
+    assert json.loads(text.removeprefix("User information: ")) == {"userid": BOB, "handle": "bob"}
+    assert server.lookups == []

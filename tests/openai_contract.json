@@ -1475,11 +1475,16 @@
     {
       "name": "get_user_info",
       "title": "Get User Info",
-      "description": "Return general info about the Fulcra user.\n\nReturns user references such as time zone, calendar ids, and other metadata.",
+      "description": "Return general info about the Fulcra user, such as time zone, calendar\nids and other metadata; or, with `user`, another person's user ID and handle.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {}
+        "properties": {
+          "user": {
+            "description": "Another person's handle or user ID. Save their ID rather than the\nhandle, which can change hands.",
+            "type": "string"
+          }
+        }
       },
       "annotations": {
         "title": "Get User Info",

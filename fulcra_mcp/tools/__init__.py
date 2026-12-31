@@ -104,6 +104,14 @@ async def _user_ids(fulcra, users: list[str]) -> list[str]:
         ) from None
 
 
+def _is_user_id(value: str) -> bool:
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 async def _user_id(fulcra, user: str | None) -> str | None:
     """_user_ids for an optional parameter: empty stays the user's own account."""
     return (await _user_ids(fulcra, [user]))[0] if user else user
@@ -2920,12 +2928,21 @@ USER_INFO_HIDDEN_FIELDS = ("status", "tier", "service_status", "intercom_token")
 
 @tools_mcp.tool(annotations={"title": "Get User Info", "readOnlyHint": True, "destructiveHint": False, "openWorldHint": False})
 @_friendly_http_errors
-async def get_user_info() -> str:
-    """Return general info about the Fulcra user.
+async def get_user_info(user: str | None = None) -> str:
+    """Return general info about the Fulcra user, such as time zone, calendar
+    ids and other metadata; or, with `user`, another person's user ID and handle.
 
-    Returns user references such as time zone, calendar ids, and other metadata.
+    Args:
+        user: Another person's handle or user ID. Save their ID rather than the
+            handle, which can change hands.
     """
     fulcra = await get_async_fulcra_object()
+    if user:
+        by = "fulcra_userids" if _is_user_id(user) else "handles"
+        found = await fulcra.user.lookup(**{by: [user]})
+        if not found:
+            return f"No Fulcra user found for {user!r}. Check it with the user."
+        return "User: " + json.dumps(found[0])
     user_info = await fulcra.user.info()
     user_info = {k: v for k, v in user_info.items() if k not in USER_INFO_HIDDEN_FIELDS}
     return "User information: " + json.dumps(user_info)
