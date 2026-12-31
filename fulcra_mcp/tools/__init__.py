@@ -177,11 +177,12 @@ async def get_workouts(
     Args:
         start_time: The starting time of the period. Must include tz (ISO8601).
         end_time: the ending time of the period. Must include tz (ISO8601).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared)
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared)
     """
     if (err := _range_error(start_time, end_time)) is not None:
         return err
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     workouts = await fulcra.apple_workouts(start_time, end_time, fulcra_userid=fulcra_userid)
     return f"Workouts during {start_time} and {end_time}: " + json.dumps(workouts)
 
@@ -1342,10 +1343,11 @@ async def get_data_catalog(
             E.g. "healthkit", "annotations", "sleep", "mindfulness",
             "user_defined", "base_type".
         name: Optional. Filter results by partial, case-insensitive name match.
-        fulcra_userid: Optional. Only the types this Fulcra user shares with
-            you (your own ID: only your own types).
+        fulcra_userid: Optional. Only the types this Fulcra user (ID or
+            handle) shares with you (your own ID: only your own types).
     """
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     owner = f" for user {fulcra_userid}" if fulcra_userid else ""
     try:
         catalog = await fulcra.catalog.list(
@@ -1436,7 +1438,7 @@ async def get_time_series(
         calculations: Extra per-slice calculations to include.
             One or more of "max", "min", "delta", "mean", "uniques",
             "allpoints", "rollingmean". Not supported on "cumulative" kinds.
-        fulcra_userid: Retrieve data for another Fulcra user (if shared); a
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared); a
             shared type's get_data_catalog entry carries its owner's ID.
     """
     if (err := _range_error(start_time, end_time)) is not None:
@@ -1451,6 +1453,7 @@ async def get_time_series(
                 "for hourly or 86400 for daily values."
             )
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     # Ensure defaults are passed correctly if None
     kwargs = {}
     if sample_rate is not None:
@@ -1509,7 +1512,7 @@ async def get_records(
         data_type: The data type ID, as returned by `get_data_catalog`.
         start_time: Range start (inclusive). Must include tz (ISO8601).
         end_time: Range end (exclusive). Must include tz (ISO8601).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared); a
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared); a
             shared type's get_data_catalog entry carries its owner's ID.
         latest: Return one latest v1 record without a date range.
     """
@@ -1520,6 +1523,7 @@ async def get_records(
     if not latest and (err := _range_error(start_time, end_time)) is not None:
         return err
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
 
     # Validate the "<BaseType>/<uuid>" shorthand for user-defined data types
     # up front so the user gets a precise message instead of a catalog miss.
@@ -1629,7 +1633,7 @@ async def get_data_updates(
     Args:
         start_time: The start of the time range (inclusive). Must include tz (ISO8601).
         end_time: The end of the time range (exclusive). Must include tz (ISO8601).
-        fulcra_userid: Check another Fulcra user's account instead.
+        fulcra_userid: Check another Fulcra user's account, by ID or handle, instead.
             Only what they share is reported; poll to notice their agent's writes.
         include_shared: Also check every user who shares with this one.
             Adds a "shared" map keyed by their user ID (peers with no changes
@@ -1652,6 +1656,7 @@ async def get_data_updates(
     if fulcra_userid and include_shared:
         return "Pass either fulcra_userid (one peer) or include_shared=true (all peers), not both."
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     updates = await _collect_updates(
         fulcra, start_time, end_time, fulcra_userid, include_shared
     )
@@ -1687,11 +1692,12 @@ async def get_sleep(
         period: "aggregate" only: period length, e.g. "1d" (default) or "1w".
         time_zone: "aggregate" only: IANA zone for period bounds (default: the
             user's own).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared).
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared).
     """
     if (err := _range_error(start_time, end_time)) is not None:
         return err
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     kwargs: dict[str, Any] = {"fulcra_userid": fulcra_userid}
     if stages is not None:
         kwargs["stages"] = stages
@@ -1754,7 +1760,7 @@ async def get_location(
             (default true); false finds where the user last was at or before it.
         reverse_geocode: Include the address (default: true for a moment,
             false for a range).
-        fulcra_userid: Retrieve data for another Fulcra user (if shared).
+        fulcra_userid: Retrieve data for another Fulcra user, by ID or handle (if shared).
     """
     has_range = start_time is not None or end_time is not None
     if (time is None) == (not has_range) or (
@@ -1764,6 +1770,7 @@ async def get_location(
     if time is None and not include_after:
         return "include_after applies only to one moment; pass time instead of a range."
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     if time is not None:
         location_data = await fulcra.location_at_time(
             time=time,
@@ -1887,11 +1894,13 @@ async def get_calendar_events(
         end_time: Range end (exclusive). Must include tz (ISO8601).
         calendars: Events only: just these calendars (names or IDs); default is all.
         include_participants: Events only: include each event's participant list.
-        fulcra_userid: Retrieve calendars or events of another Fulcra user (if shared)
+        fulcra_userid: Retrieve calendars or events of another Fulcra user, by ID
+            or handle (if shared)
     """
     if (start_time is None) != (end_time is None):
         return "Pass both start_time and end_time for events, or neither to list calendars."
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     if start_time is None:
         if calendars or include_participants:
             return (
@@ -1984,12 +1993,13 @@ async def list_files(
         include_versions: Return all stored versions of one file, newest first.
             `path` must then be a single file's full path. Version IDs can be
             passed to `restore_file`.
-        fulcra_userid: List another Fulcra user's shared files.
+        fulcra_userid: List another Fulcra user's shared files, by ID or handle.
             Only shared paths, plus the parent folders leading to them, appear.
     Returns:
         A JSON string with "folders" and "files" lists, or a list of versions.
     """
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     path = _file_path(path)
     if include_versions:
         try:
@@ -2060,7 +2070,7 @@ async def read_file(
             large files consume a lot of context.
         include_binary: Return other binary files base64-encoded (default
             false); this uses a lot of context.
-        fulcra_userid: Read a file of another Fulcra user (if shared).
+        fulcra_userid: Read a file of another Fulcra user, by ID or handle (if shared).
         as_link: Instead of the contents, return a link the user opens to
             download the file, e.g. a spreadsheet. It works for 10 minutes.
     Returns:
@@ -2077,6 +2087,7 @@ async def read_file(
     )
 
     fulcra = await get_async_fulcra_object()
+    fulcra_userid = await _user_id(fulcra, fulcra_userid)
     path = _file_path(path)
     try:
         file_record = (await fulcra.files.resolve(path, fulcra_userid=fulcra_userid))[0]

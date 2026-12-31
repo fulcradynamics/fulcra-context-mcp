@@ -103,6 +103,7 @@ async def test_mentions_http_protocol(tmp_path, monkeypatch, authorize, requeste
                 assert response.status_code == 401
 
     assert {c[0] for c in fake.mock_calls} == {
-        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming",
+        "user.resolve_ids"}  # sends nothing for a user ID
     assert {c[0] for c in other.mock_calls} == {
         "catalog.list", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}

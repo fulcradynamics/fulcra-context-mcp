@@ -97,3 +97,75 @@ async def test_a_failed_lookup_is_reported_and_shares_nothing(server, monkeypatc
 
     assert "HTTP 500" in text
     assert set(sent) == {"/user/v1/lookup"}
+
+
+# --- reading another user's data ---------------------------------------------
+
+RANGE = {"start_time": "2026-06-01T00:00:00Z", "end_time": "2026-06-02T00:00:00Z"}
+READS = {
+    "get_workouts": RANGE,
+    "get_data_catalog": {},
+    "get_time_series": {"data_type": "HeartRate", **RANGE},
+    "get_records": {"data_type": "HeartRate", **RANGE},
+    "get_data_updates": RANGE,
+    "get_sleep": RANGE,
+    "get_location": {"time": "2026-06-01T00:00:00Z"},
+    "get_calendar_events": RANGE,
+    "list_files": {},
+    "read_file": {"path": "/notes.md"},
+    "open_file_manager": {},
+}
+
+
+async def test_every_tool_taking_a_user_id_is_covered():
+    listed = await tools_mcp.list_tools()
+    assert set(READS) == {t.name for t in listed if "fulcra_userid" in t.parameters["properties"]}
+
+
+@pytest.mark.parametrize("tool", READS)
+async def test_read_by_handle_requests_the_users_id(server, tool):
+    await call(tool, fulcra_userid="@Alice", **READS[tool])
+
+    assert server.lookups == [{"fulcra_userids": [], "handles": ["alice"]}]
+    assert server.requests, "nothing was requested"
+    for request in server.requests:
+        sent = str(request.url) + request.content.decode()
+        assert "lice" not in sent
+    assert ALICE in str(server.requests[0].url) + server.requests[0].content.decode()
+
+
+@pytest.mark.parametrize("tool", READS)
+async def test_read_by_user_id_looks_nobody_up(server, tool):
+    await call(tool, fulcra_userid=ALICE, **READS[tool])
+    assert server.lookups == []
+    assert server.requests
+
+
+@pytest.mark.parametrize("tool", READS)
+async def test_read_with_an_unknown_handle_reads_nothing(server, tool):
+    text = await call(tool, fulcra_userid="alcie", **READS[tool])
+    assert text.startswith("No Fulcra user has the handle 'alcie'.")
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("given", [{}, {"fulcra_userid": ""}])
+async def test_without_a_user_it_reads_the_users_own(server, given):
+    await call("list_files", **given)
+    assert server.lookups == []
+    assert "fulcra_userid" not in str(server.requests[0].url)
+
+
+async def test_shared_file_resource_by_handle(server):
+    """The file manager panel downloads with the owner its tool was given."""
+    server.answers["/input/v1/file_upload"] = httpx.Response(
+        200, json={"files": [{"id": "f1", "name": "notes.md", "size": 2}]})
+    async with Client(tools_mcp) as client:
+        with pytest.raises(Exception, match="No Fulcra user has the handle 'alcie'"):
+            await client.read_resource("fulcra://users/alcie/files/notes.md")
+        assert server.requests == []
+        try:
+            await client.read_resource("fulcra://users/alice/files/notes.md")
+        except Exception:
+            pass  # the download itself isn't faked; its owner is what matters
+    assert ALICE in str(server.requests[0].url)
+    assert not any("alice" in str(r.url) for r in server.requests)

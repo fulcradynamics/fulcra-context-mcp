@@ -85,7 +85,8 @@ async def test_search_includes_list_and_exact_peer_actions(query, expected, fake
         for item in items:
             assert ResourceLink.model_validate(item).mime_type == "application/json"
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming",
+        "user.resolve_ids"}  # sends nothing for a user ID
 
 
 @pytest.mark.parametrize("description,title", [
@@ -105,7 +106,8 @@ async def test_contact_identifier_labels_and_search(description, title, fake_ful
         assert descriptor["open_tool"]["arguments"] == {"peer_fulcra_userid": "peer"}
         assert await search(client, "tReEcLe") == (items if description and "Treecle" in description else items[:1])
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming",
+        "user.resolve_ids"}  # sends nothing for a user ID
 
 
 @pytest.mark.parametrize("sources,expected", [
@@ -155,7 +157,8 @@ async def test_mention_actions_resolve_to_existing_ui_tools(fake_fulcra, app_cap
             assert "model" in tool.meta["ui"]["visibility"]
             assert (await client.read_resource(tool.meta["ui"]["resourceUri"]))[0].mime_type == "text/html;profile=mcp-app"
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming",
+        "user.resolve_ids"}  # sends nothing for a user ID
 
 
 async def test_search_is_bounded_but_exact_peer_remains_searchable(fake_fulcra):
@@ -222,7 +225,8 @@ async def test_resource_resolution_preserves_exact_peer_identity(fake_fulcra):
                 "open_tool": {"name": "open_agent_contacts", "arguments": {"peer_fulcra_userid": peer}}}
             assert str(resource.uri) == uri
     assert {c[0] for c in fake_fulcra.mock_calls} == {
-        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming"}
+        "catalog.list", "catalog.schema", "get_fulcra_userid", "shares.list_outgoing", "shares.list_incoming",
+        "user.resolve_ids"}  # sends nothing for a user ID
     assert fake_fulcra.catalog.list.call_count == 6  # Each discovery: broad listing plus one exact channel lookup.
 
 
