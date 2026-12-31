@@ -41,6 +41,10 @@ metadata tools include:
 - `update_data_type`: update an owned active v1 Event/Metric type's name or
   description with user authorization and independent readback. It does not
   change schemas, records or shares; uncertain writes require reconciliation.
+- `update_profile`: set or remove the user's handle, a unique public name such as
+  `alice`. Not on `/openai/mcp`. Tools taking another user's ID to read their data
+  or share with them accept a handle too, and `get_user_info(user=...)` turns one
+  into the other.
 - `accept_agent_invitation` on `/mcp`: with the user's authorization, create or
   reuse an empty response channel, share it narrowly with the exact inviter and
   post the supplied first introduction. Inspect uncertain outcomes read-only;

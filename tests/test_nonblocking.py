@@ -44,6 +44,7 @@ ASYNC_TOOLS = {
     "prepare_standing_agent_invitation", "match_agent_invitations",
     "get_fulcra_settings", "update_fulcra_settings", "get_contact_preferences",
     "set_contact_preferences", "get_message_check_status", "read_file", "write_file",
+    "update_profile",
 }
 # Resource templates that are async def, on the same terms.
 ASYNC_TEMPLATES = {

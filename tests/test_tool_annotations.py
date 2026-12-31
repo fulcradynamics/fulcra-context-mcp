@@ -30,13 +30,13 @@ update_data_type send_agent_message send_agent_contact_message end_agent_contact
 set_contact_status archive_data_type delete_records create_agent_invitation accept_agent_invitation
 prepare_standing_agent_invitation match_agent_invitations delete_file delete_share
 leave_group update_fulcra_settings set_contact_preferences
-create_webhook update_webhook rotate_webhook_secret delete_webhook
+create_webhook update_webhook rotate_webhook_secret delete_webhook update_profile
 """.split())
 # Public group queries are open-world despite being read-only. Existing-channel
 # sends remain bounded by verified grants, unlike new arbitrary share recipients.
 OPEN_WORLD = {"get_groups", "create_group", "join_group", "leave_group", "create_share",
               "create_agent_invitation", "accept_agent_invitation", "match_agent_invitations",
-              "create_webhook"}
+              "create_webhook", "update_profile"}
 
 
 # Composes the hosted server offline (no OAuth settings, no Auth0 discovery).

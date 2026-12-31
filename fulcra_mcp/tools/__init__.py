@@ -2948,6 +2948,32 @@ async def get_user_info(user: str | None = None) -> str:
     return "User information: " + json.dumps(user_info)
 
 
+@tools_mcp.tool(annotations={"title": "Update Profile", "readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
+@_friendly_http_errors
+async def update_profile(handle: str | None = None, remove_handle: bool = False) -> str:
+    """Set or remove the user's handle, a unique public name others can use
+    instead of their user ID. Only when the user asks: someone else can then
+    claim the old one.
+
+    Args:
+        handle: The new handle, exactly as the user wants it: 3 to 31 lowercase
+            letters and digits, with single hyphens between them.
+        remove_handle: Remove the current handle instead.
+    """
+    if bool(handle) == remove_handle:
+        return "Pass either handle, to set it, or remove_handle=true. Nothing was changed."
+    fulcra = await get_async_fulcra_object()
+    try:
+        profile = await fulcra.user.update_profile(handle=handle or None)
+    except FulcraAPIError as e:
+        if e.status_code == 409:
+            return f"The handle {handle!r} is already taken. Nothing was changed."
+        if e.status_code == 422:
+            return f"{handle!r} isn't a valid handle: {e.detail}. Nothing was changed."
+        raise
+    return "Updated profile: " + json.dumps(profile)
+
+
 # Resources, the file manager panel and download links. Imported last: it
 # registers on tools_mcp and uses helpers defined above.
 from .. import file_transfer  # noqa: E402,F401

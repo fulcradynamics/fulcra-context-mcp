@@ -17,6 +17,8 @@ OPENAI_HIDDEN_TOOLS = {
     "get_location", "get_sleep", "get_workouts", "get_time_series",
     "list_webhooks", "get_webhook_events", "create_webhook", "update_webhook",
     "rotate_webhook_secret", "delete_webhook",
+    # Not part of the submitted tools; handles are set in other clients.
+    "update_profile",
 }
 INSTRUCTIONS = (
     "Use a time zone in time arguments. Bare @Fulcra: use set-up-agent-contacts for onboarding. "

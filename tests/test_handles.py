@@ -200,3 +200,51 @@ async def test_get_user_info_without_a_user_is_the_users_own(server, given):
 
     assert json.loads(text.removeprefix("User information: ")) == {"userid": BOB, "handle": "bob"}
     assert server.lookups == []
+
+
+# --- your own handle --------------------------------------------------------
+
+
+@pytest.mark.parametrize("given, sent", [
+    ({"handle": "greg"}, "greg"),
+    ({"remove_handle": True}, None),
+    # As typed, for the API to refuse, rather than claiming another name.
+    ({"handle": "@Greg"}, "@Greg"),
+])
+async def test_update_profile(server, given, sent):
+    server.answers["/user/v1/profile"] = httpx.Response(
+        200, json={"fulcra_userid": BOB, "handle": sent})
+
+    text = await call("update_profile", **given)
+
+    [request] = server.requests
+    assert json.loads(request.content) == {"handle": sent}
+    assert json.loads(text.removeprefix("Updated profile: ")) == {"fulcra_userid": BOB, "handle": sent}
+
+
+@pytest.mark.parametrize("given", [
+    {}, {"handle": ""}, {"handle": "greg", "remove_handle": True},
+])
+async def test_update_profile_needs_exactly_one_change(server, given):
+    assert "Nothing was changed" in await call("update_profile", **given)
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("status, detail, message", [
+    (409, "conflict", "The handle 'greg' is already taken. Nothing was changed."),
+    (422, "too short", "'greg' isn't a valid handle: too short. Nothing was changed."),
+    (500, "boom", "HTTP 500"),
+])
+async def test_update_profile_refused(server, status, detail, message):
+    server.answers["/user/v1/profile"] = httpx.Response(status, json={"detail": detail})
+    assert message in await call("update_profile", handle="greg")
+
+
+async def test_update_profile_is_not_served_to_openai():
+    from fulcra_mcp.servers import all_servers
+
+    servers = all_servers()
+    for name, server in servers.items():
+        async with Client(server) as client:
+            listed = {t.name for t in await client.list_tools()}
+        assert ("update_profile" in listed) == (name != "openai"), name
